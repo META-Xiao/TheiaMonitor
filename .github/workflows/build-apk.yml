@@ -22,16 +22,11 @@ jobs:
       - uses: android-actions/setup-android@v3
 
       - run: npm ci
-      - run: npm run cap:sync
-
-      - name: Build debug APK
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+      - run: npm run build -- --android
 
       - uses: actions/upload-artifact@v4
         with:
           name: trace-vector-pchost-android
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: release/Theia-Monitor-android-release-unsigned.apk
+          if-no-files-found: error
           retention-days: 30

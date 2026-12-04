@@ -41,6 +41,17 @@ android/.gradle/
 android/app/build/
 android/local.properties
 
+# Local signing files
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+key.properties
+signing.properties
+
 # 测试文件
 simulation/
 Leonardo/
