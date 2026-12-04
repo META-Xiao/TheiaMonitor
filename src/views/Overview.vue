@@ -82,7 +82,7 @@
           </section>
         </div>
 
-        <VisionPane ref="visionPaneRef" :fps="imageFps" :image-size="imageSize" :has-signal="!!latestImage" />
+        <VisionPane class="overview-vision" ref="visionPaneRef" :fps="imageFps" :image-size="imageSize" :has-signal="!!latestImage" />
       </section>
     </main>
 
@@ -671,7 +671,42 @@ h1 {
   font-size: 28px;
   font-weight: 900;
 }
-@media (max-width: 1280px) {
+@media (1040px < width <= 1360px) {
+  .main {
+    padding: 0 22px 24px;
+  }
+  .content-layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .left-column {
+    gap: 16px;
+  }
+  .telemetry-card {
+    padding: 14px;
+    grid-template-columns: minmax(250px, 48%) minmax(0, 1fr);
+    gap: 12px;
+  }
+  .telemetry-zone {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .resource-card {
+    height: 128px;
+    padding: 10px;
+  }
+  .mcu-card {
+    padding: 12px;
+    max-height: 400px;
+  }
+  .content-layout > .overview-vision {
+    height: auto;
+    min-height: 420px;
+    align-self: stretch;
+  }
+}
+
+@media (max-width: 1040px) {
   .content-layout {
     grid-template-columns: 1fr;
     transition: grid-template-columns 300ms ease;
