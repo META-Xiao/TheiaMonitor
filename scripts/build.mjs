@@ -36,9 +36,8 @@ if (args[0] !== '--windows') {
     run('sh', ['./gradlew', ':app:assembleRelease'], android);
   }
   mkdirSync(release, { recursive: true });
-  const suffix = process.env.THEIA_ANDROID_KEYSTORE ? '' : '-unsigned';
-  const apk = join(release, `Theia-Monitor-android-release${suffix}.apk`);
-  copyFileSync(join(android, 'app/build/outputs/apk/release', `app-release${suffix}.apk`), apk);
+  const apk = join(release, 'Theia-Monitor-android-release-unsigned.apk');
+  copyFileSync(join(android, 'app/build/outputs/apk/release/app-release-unsigned.apk'), apk);
   console.log(`Android APK: ${apk}`);
 }
 
