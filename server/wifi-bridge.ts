@@ -124,9 +124,12 @@ export function attachWifiBridge(http: HttpServer) {
         });
       });
       tcp = listener;
-      listener.on('error', error => {
+      listener.on('error', (error: NodeJS.ErrnoException) => {
         if (owner !== ws) return;
-        send(ws, { type: 'error', message: `Cannot listen on TCP ${port}: ${error.message}` });
+        const message = error.code === 'EACCES'
+          ? `Cannot listen on TCP ${port} (EACCES). The OS may have reserved this port. Choose another TCP port in Theia and set the MCU to the same port.`
+          : `Cannot listen on TCP ${port}: ${error.message}`;
+        send(ws, { type: 'error', message });
         release(ws);
       });
       listener.listen(port, '0.0.0.0', () => {
