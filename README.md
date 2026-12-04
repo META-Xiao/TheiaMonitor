@@ -22,7 +22,7 @@
 
 USB-CDC、UART 和 Wi‑Fi TCP 共用一套二进制帧。MCU 发来的图像、日志、资源数据和 CLI 应答分别用 `0xCC`、`0xDD`、`0xEE`、`0xFF` 标识。上位机下发 CLI 命令时直接发送以 `\n` 结尾的 UTF-8 文本。
 
-固件接入请看[遥测协议与联调样例](docs/telemetry_protocol.md)，其中列出了字段顺序、校验和、MOD1 / MOD2 点列和完整的十六进制帧。
+固件接入请看[遥测协议与联调样例](docs/telemetry_protocol.md)，其中列出了字段顺序、校验和、Codec 7 线条叠加层和完整的十六进制帧。
 
 ## 项目结构
 

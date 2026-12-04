@@ -1,5 +1,7 @@
 # 图传处理 API 文档
 
+图传帧的字节布局见 [通信协议](telemetry_protocol.md#3-图传帧-0xcc)。
+
 ## 模块概述
 
 三个核心模块：
@@ -270,11 +272,11 @@ type ImageProcessEvent =
 | 属性 | 类型 | 说明 |
 |------|------|------|
 | frameId | number | 帧 ID (0-65535) |
-| fpsOut | number | 输出帧率（来自帧头 FPS_out 字段，固定25） |
 | width | number | 图像宽度（像素） |
 | height | number | 图像高度（像素） |
-| pixelData | Uint8ClampedArray | RGBA 格式像素数据（22560 × 4 = 90240 字节） |
+| pixelData | Uint8ClampedArray | RGBA 像素数据，长度为 `width × height × 4` 字节 |
 | timestamp | number | 处理时间戳（ms） |
+| boundaries | CoordinateBoundary[]（可选） | Codec 7 的坐标组 |
 
 ### ImageProcessingConfig
 
@@ -351,9 +353,9 @@ await serialManager.disconnect();
 
 ### "Invalid image data size"
 
-**原因:** MCU 发送的图像大小不符合预期（应为 22560 字节）
+**原因:** RAW 字节数与帧里的宽、高和像素格式不符。
 
-**解决:** 检查 MCU 端的图像配置是否正确（188×120）
+**解决:** 按 [图传帧字节表](telemetry_protocol.md#3-图传帧-0xcc) 检查帧字段和 RAW 字节数。
 
 ### 丢帧率高 (> 10%)
 
@@ -440,12 +442,12 @@ function renderScaled(canvas, imageData, scale = 2) {
 
 ## 灰度图格式
 
-原始数据是 188×120 的灰度图（22560 字节），每个字节代表一个像素的灰度值（0-255）。
+Gray8 每字节存一个灰度值（0–255）。188×120 图像的 RAW 数据占 22560 字节。
 
 处理过程：
 1. 读取二进制灰度数据
 2. 转换为 RGBA 格式：每个灰度值 `g` 转为 `(g, g, g, 255)`
-3. 生成 RGBA 缓冲：190,240 字节（90240 字节）
+3. 每像素输出 4 字节，188×120 图像的 RGBA 缓冲占 90240 字节。
 
 ---
 
