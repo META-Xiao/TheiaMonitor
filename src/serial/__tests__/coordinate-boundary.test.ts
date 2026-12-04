@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ImageFrameProcessor } from '../image-processor';
+import { FrameParser } from '../parser';
 import { Codec, PixelFormat, type ImageFrame } from '../protocol';
 import { fittedPerspectiveView, type HomographyMatrix } from '../../utils/inversePerspective';
 import { renderVisionFrame } from '../../utils/visionFrame';
@@ -11,12 +12,43 @@ const section = [2, 0, 0xf8, 0, 1, 0, 1, 0, 1, 1, 7, 0xe0, 1, 0xff, 0xf8, 0xff, 
 function frame(boundaries = section): ImageFrame {
   const payload = new Uint8Array([...Array(12).fill(60), ...boundaries]);
   return { type: 'IMAGE', frameId: 0, width: 4, height: 3, pixelFormat: PixelFormat.Gray8,
-    codec: Codec.CoordinateBoundary, format: 0x18, payload, length: payload.length + 5, checksum: 0 };
+    codec: Codec.CoordinateBoundary, format: 0x17, payload, length: payload.length + 5, checksum: 0 };
 }
 const pixel = (data: Uint8ClampedArray, x: number, y: number, width = 4) =>
   Array.from(data.slice((y * width + x) * 4, (y * width + x) * 4 + 4));
 
-describe('MOD2 coordinate boundaries', () => {
+describe('Codec 7 RAW + Line Overlay', () => {
+  it.each([
+    {
+      name: 'Gray8',
+      hex: 'CC 00 16 00 01 02 02 17 00 40 80 FF 01 00 F8 00 02 00 00 00 00 00 01 00 01 BA',
+      boundaries: [{ space: 'image', color: 0xf800, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }],
+    },
+    {
+      name: 'Binary1 with a partial final byte',
+      hex: 'CC 00 10 00 01 03 03 07 80 80 01 00 00 1F 01 00 02 00 02 0F',
+      boundaries: [{ space: 'image', color: 0x001f, points: [{ x: 2, y: 2 }] }],
+    },
+  ])('parses and decodes a $name frame from the wire', ({ hex, boundaries }) => {
+    const bytes = Uint8Array.from(hex.split(' '), (byte) => parseInt(byte, 16));
+    const [parsed] = new FrameParser().parse(bytes);
+    if (!(parsed && 'type' in parsed && parsed.type === 'IMAGE')) {
+      throw new Error('Expected a valid image frame');
+    }
+
+    const image = processor.process(parsed);
+    expect(image.boundaries).toEqual(boundaries);
+    expect(pixel(image.pixelData, image.width - 1, image.height - 1, image.width))
+      .toEqual([255, 255, 255, 255]);
+  });
+
+  it('rejects overlay frames with an RGB565 base image', () => {
+    const rgb565 = frame([0]);
+    rgb565.pixelFormat = PixelFormat.RGB565;
+    rgb565.format = 0x27;
+    expect(() => processor.process(rgb565)).toThrow('only supports Binary1/Gray8');
+  });
+
   it('decodes signed coordinates and keeps the image free of baked overlays', () => {
     const result = processor.process(frame());
     expect(result.boundaries).toEqual([
@@ -48,6 +80,7 @@ describe('MOD2 coordinate boundaries', () => {
 
   it('clears old lines on empty and RAW frames', () => {
     processor.process(frame());
+    expect(processor.process(frame([0])).boundaries).toEqual([]);
     const empty = processor.process(frame([2, 0, 0xf8, 0, 0, 1, 7, 0xe0, 0]));
     expect(renderVisionFrame(empty, matrix)).toEqual(empty.pixelData);
     const raw = frame(); raw.codec = Codec.RAW; raw.payload = raw.payload.slice(0, 12);
