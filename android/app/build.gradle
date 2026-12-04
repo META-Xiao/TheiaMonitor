@@ -1,5 +1,16 @@
 apply plugin: 'com.android.application'
 
+def releaseSigning = [
+    storeFile: System.getenv('THEIA_ANDROID_KEYSTORE'),
+    storePassword: System.getenv('THEIA_ANDROID_STORE_PASSWORD'),
+    keyAlias: System.getenv('THEIA_ANDROID_KEY_ALIAS'),
+    keyPassword: System.getenv('THEIA_ANDROID_KEY_PASSWORD'),
+]
+def signRelease = releaseSigning.values().every { it }
+if (!signRelease && releaseSigning.values().any { it }) {
+    throw new GradleException('Set all four THEIA_ANDROID signing variables, or leave all unset for an unsigned release APK.')
+}
+
 android {
     namespace "com.tracevector.pchost"
     compileSdk rootProject.ext.compileSdkVersion
@@ -16,8 +27,19 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    if (signRelease) {
+        signingConfigs {
+            release {
+                storeFile rootProject.file(releaseSigning.storeFile)
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+            }
+        }
+    }
     buildTypes {
         release {
+            if (signRelease) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

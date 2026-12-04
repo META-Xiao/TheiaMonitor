@@ -59,15 +59,20 @@ npm ci
 npm run web        # 启动网页开发服务器
 npm test           # 运行测试
 npm run dev        # 启动 Electron 桌面开发窗口
-npm run build      # 生成 Windows x64 安装版和免安装版 EXE
-npm run cap:sync   # 构建网页并同步到 Android 工程
+npm run build      # 打包 Windows x64 EXE 和 Android release APK
 ```
 
 网页演示可以用 `npm run web -- --mode front` 加载模拟数据。
 
 Windows 桌面开发和打包使用 Node.js 22（具体版本见 `.node-version`），无需安装 Rust、Cargo 或 Visual Studio C++ Build Tools。首次运行桌面开发或打包时需要联网下载 Electron 运行时及打包工具。
 
-Windows 打包结果在 `release/`：`*-setup.exe` 是当前用户安装版，`*-portable.exe` 可直接运行。也可以在 GitHub Actions 手动运行 **Build Windows EXE**，下载生成的构建产物。仓库默认不提供代码签名证书，Windows 可能对未签名的程序显示提示。
+在 Windows 上运行 `npm run build` 会先打 Android APK，再打 Windows EXE。Android 打包需要 JDK 17 和 Android SDK 34；把 SDK 路径设为 `ANDROID_HOME`，或在 `android/local.properties` 里设置 `sdk.dir`。
+
+Android 默认生成 `release/Theia-Monitor-android-release-unsigned.apk`，签名后才能安装。要在构建时签名，请设置 `THEIA_ANDROID_KEYSTORE`（密钥库绝对路径）、`THEIA_ANDROID_STORE_PASSWORD`、`THEIA_ANDROID_KEY_ALIAS` 和 `THEIA_ANDROID_KEY_PASSWORD`。签名后的文件名为 `Theia-Monitor-android-release.apk`。
+
+Windows 产物在 `release/windows/`：`*-setup.exe` 是当前用户安装版，`*-portable.exe` 可直接运行。EXE 默认未签名，运行时可能出现系统提示。
+
+只打一端时，可用 `npm run build -- --windows` 或 `npm run build -- --android`。GitHub Actions 仍可分别运行 **Build Windows EXE** 和 **Build Capacitor APK**。
 
 桌面版可在应用内选择 USB-CDC / UART 串口。使用 WiFi 时，应用会监听填写的 TCP 端口；MCU 应连接到电脑的局域网 IP 和该端口。若 Windows 防火墙提示，请只在可信的专用网络上允许访问。
 

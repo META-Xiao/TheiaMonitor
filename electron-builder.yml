@@ -1,7 +1,7 @@
 appId: com.theia.monitor
 productName: Theia Monitor
 directories:
-  output: release
+  output: release/windows
 files:
   - dist/**/*
   - '!dist/**/*.map'

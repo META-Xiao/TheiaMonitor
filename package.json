@@ -8,10 +8,8 @@
   "scripts": {
     "web": "vite",
     "dev": "node scripts/electron-dev.mjs",
-    "build": "vite build --mode desktop && electron-builder --win --x64",
-    "test": "npm run test:desktop && vitest run",
-    "test:desktop": "node --test electron/tcp.node-test.cjs",
-    "cap:sync": "vite build && cap sync android"
+    "build": "node scripts/build.mjs",
+    "test": "node --test electron/tcp.node-test.cjs && vitest run"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.1",

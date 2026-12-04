@@ -12,11 +12,11 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npm run test:desktop
-      - run: npm run build
+      - run: node --test electron/tcp.node-test.cjs
+      - run: npm run build -- --windows
       - uses: actions/upload-artifact@v4
         with:
           name: theia-monitor-windows-x64
-          path: release/*.exe
+          path: release/windows/*.exe
           if-no-files-found: error
           retention-days: 30
