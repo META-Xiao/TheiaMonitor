@@ -181,6 +181,9 @@ export class FrameParser {
     }
 
     const length = (this.buffer[0] << 8) | this.buffer[1];
+    if (length < 5) {
+      throw new FrameParseError('IMAGE_LENGTH_ERROR', `Image frame length ${length} is less than 5`);
+    }
     const frameId = (this.buffer[2] << 8) | this.buffer[3];
     const width = this.buffer[4];
     const height = this.buffer[5];

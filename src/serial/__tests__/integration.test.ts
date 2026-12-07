@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { TelemetrySerialManager } from '../manager';
+import type { getDesktopBridge } from '../../desktop';
 import {
   FRAME_TYPE,
   calculateChecksum,
@@ -7,6 +9,47 @@ import {
   ResourceFrame,
 } from '../protocol';
 import { FrameParser, FrameParseError } from '../parser';
+
+it('acknowledges only complete, valid images over desktop TCP', async () => {
+  type DesktopBridge = NonNullable<ReturnType<typeof getDesktopBridge>>;
+  let onTcpEvent: Parameters<DesktopBridge['onTcpEvent']>[0] = () => {};
+  const tcpSend = vi.fn(async (_bytes: Uint8Array) => {});
+  vi.stubGlobal('window', { theiaDesktop: {
+    tcpListen: async () => {},
+    tcpStop: async () => {},
+    tcpSend,
+    onTcpEvent: (callback: typeof onTcpEvent) => { onTcpEvent = callback; return () => {}; },
+  } });
+
+  const manager = new TelemetrySerialManager();
+  const frameTypes: string[] = [];
+  const errors: string[] = [];
+  manager.on(event => {
+    if (event.type === 'FRAME') frameTypes.push(event.frame.type);
+    if (event.type === 'FRAME_ERROR') errors.push(event.error.code);
+  });
+  try {
+    await manager.connectTcp('127.0.0.1', 8086);
+    onTcpEvent('client-connected');
+    const image = Uint8Array.of(0xcc, 0, 6, 0x12, 0x34, 1, 1, 0x10, 0xff, 0x29);
+    const bad = image.slice();
+    bad[bad.length - 1] ^= 1;
+    onTcpEvent('data', bad);
+    onTcpEvent('data', Uint8Array.of(0xcc, 0, 2, 0x12, 0x34, 0x14));
+    onTcpEvent('data', image.subarray(0, -1));
+    expect(errors).toEqual(['IMAGE_CHECKSUM_ERROR', 'IMAGE_LENGTH_ERROR']);
+    expect(tcpSend).not.toHaveBeenCalled();
+
+    onTcpEvent('data', image.subarray(-1));
+    onTcpEvent('data', Uint8Array.of(0xdd, 0, 1, 0x41, 0x1f, 0xee, 0, 1, 1, 0xf0));
+    expect(tcpSend).toHaveBeenCalledOnce();
+    expect(tcpSend).toHaveBeenCalledWith(Uint8Array.of(0x54, 0x41, 0x43, 0x4b, 0x12, 0x34));
+    expect(frameTypes).toEqual(['IMAGE', 'LOG', 'RESOURCE']);
+  } finally {
+    try { await manager.disconnect(); }
+    finally { vi.unstubAllGlobals(); }
+  }
+});
 
 /**
  * 集成测试：模拟真实的 MCU 通信场景

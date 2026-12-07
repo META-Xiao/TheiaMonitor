@@ -30,7 +30,7 @@ export class TelemetrySerialManager {
     this.tcpPort.onStreamReset(() => { this.frameParser = new FrameParser(); });
 
     this.tcpPort.onData((data: Uint8Array) => {
-      if (!this.isReading) return;
+      if (!this.isReading || this.mode !== 'tcp') return;
       for (const h of this.rawHandlers) {
         try { h(data); } catch (e) { console.error(e); }
       }
@@ -39,6 +39,7 @@ export class TelemetrySerialManager {
         if (result instanceof FrameParseError) {
           this.emitEvent({ type: 'FRAME_ERROR', error: result });
         } else {
+          if (result.type === 'IMAGE') this.acknowledgeImage(result.frameId);
           this.emitEvent({ type: 'FRAME', frame: result });
         }
       }
@@ -49,6 +50,14 @@ export class TelemetrySerialManager {
         this.isReading = false;
         this.emitEvent({ type: 'DISCONNECTED' });
       }
+    });
+  }
+
+  /** TCP 图像校验通过后，按大端帧号回传 TACK */
+  private acknowledgeImage(frameId: number): void {
+    const ack = Uint8Array.of(0x54, 0x41, 0x43, 0x4b, frameId >> 8, frameId & 0xff);
+    void this.tcpPort.write(ack).catch(error => {
+      console.error('[Manager] Image ACK failed:', error);
     });
   }
 
