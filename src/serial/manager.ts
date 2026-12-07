@@ -24,6 +24,8 @@ export class TelemetrySerialManager {
   private mode: TransportMode = 'serial';
 
   constructor() {
+    // 旧固件需要逐帧确认，连续图传默认不回 TACK
+    const imageAckEnabled = import.meta.env.VITE_THEIA_IMAGE_ACK === '1';
     this.serialPort = new SerialPortManager();
     this.tcpPort = new TcpPortManager();
     this.frameParser = new FrameParser();
@@ -39,7 +41,7 @@ export class TelemetrySerialManager {
         if (result instanceof FrameParseError) {
           this.emitEvent({ type: 'FRAME_ERROR', error: result });
         } else {
-          if (result.type === 'IMAGE') this.acknowledgeImage(result.frameId);
+          if (imageAckEnabled && result.type === 'IMAGE') this.acknowledgeImage(result.frameId);
           this.emitEvent({ type: 'FRAME', frame: result });
         }
       }

@@ -10,7 +10,8 @@ import {
 } from '../protocol';
 import { FrameParser, FrameParseError } from '../parser';
 
-it('acknowledges only complete, valid images over desktop TCP', async () => {
+it.each(['', '1'])('receives desktop TCP frames with image ACK setting "%s"', async (setting) => {
+  vi.stubEnv('VITE_THEIA_IMAGE_ACK', setting);
   type DesktopBridge = NonNullable<ReturnType<typeof getDesktopBridge>>;
   let onTcpEvent: Parameters<DesktopBridge['onTcpEvent']>[0] = () => {};
   const tcpSend = vi.fn(async (_bytes: Uint8Array) => {});
@@ -42,12 +43,16 @@ it('acknowledges only complete, valid images over desktop TCP', async () => {
 
     onTcpEvent('data', image.subarray(-1));
     onTcpEvent('data', Uint8Array.of(0xdd, 0, 1, 0x41, 0x1f, 0xee, 0, 1, 1, 0xf0));
-    expect(tcpSend).toHaveBeenCalledOnce();
-    expect(tcpSend).toHaveBeenCalledWith(Uint8Array.of(0x54, 0x41, 0x43, 0x4b, 0x12, 0x34));
+    if (setting === '1') {
+      expect(tcpSend).toHaveBeenCalledOnce();
+      expect(tcpSend).toHaveBeenCalledWith(Uint8Array.of(0x54, 0x41, 0x43, 0x4b, 0x12, 0x34));
+    } else {
+      expect(tcpSend).not.toHaveBeenCalled();
+    }
     expect(frameTypes).toEqual(['IMAGE', 'LOG', 'RESOURCE']);
   } finally {
     try { await manager.disconnect(); }
-    finally { vi.unstubAllGlobals(); }
+    finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
   }
 });
 

@@ -74,6 +74,8 @@ Windows 产物在 `release/windows/`：`*-setup.exe` 是当前用户安装版，
 
 桌面版可在应用内选择 USB-CDC / UART 串口。使用 WiFi 时，应用会监听填写的 TCP 端口；MCU 应连接到电脑的局域网 IP 和该端口。若 Windows 防火墙提示，请只在可信的专用网络上允许访问。
 
+WiFi 图传默认不向 MCU 回送逐帧 `TACK`。使用需要等待确认的旧固件时，在启动开发版或构建前设置 `VITE_THEIA_IMAGE_ACK=1`。
+
 ## 开发进度
 
 - [x] 串口通信层（WebSerial、帧解析、校验和，100+ 测试）
