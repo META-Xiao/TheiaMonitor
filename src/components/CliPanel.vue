@@ -15,22 +15,20 @@
             <template v-if="block.kind === 'cmd'"><span class="prompt">❯ </span>{{ block.text }}</template>
             <template v-else>{{ block.text }}</template>
           </div>
-          <!-- 当前输入行：命令执行中时隐藏 -->
-          <div v-if="!cliRunning" class="cli-block cmd cli-current-line">
-            <span class="prompt">❯ </span>
-            <span>{{ draft }}</span><span class="cursor" :class="{ blink: conn.connected }">█</span>
+          <div class="cli-block cmd cli-current-line">
+            <span class="prompt" aria-hidden="true">❯</span>
+            <input
+              ref="inputEl"
+              v-model="draft"
+              class="cli-input"
+              aria-label="CLI command"
+              autocomplete="off"
+              spellcheck="false"
+              :disabled="!conn.connected"
+              @keydown="handleInputKeydown"
+            />
           </div>
         </div>
-        <!-- 隐藏的真实 input，接收键盘事件 -->
-        <input
-          ref="inputEl"
-          v-model="draft"
-          class="cli-hidden-input"
-          :disabled="!conn.connected"
-          @keydown.enter.prevent="send"
-          @keydown.up.prevent="histNav(-1)"
-          @keydown.down.prevent="histNav(1)"
-        />
       </div>
     </div>
   </Transition>
@@ -45,7 +43,7 @@ import { conn } from '../stores/connection';
 defineProps<{ open: boolean }>();
 defineEmits<{ 'update:open': [boolean] }>();
 
-const { cliOutput, cliRunning } = useTelemetry();
+const { cliOutput } = useTelemetry();
 
 const height = ref(parseInt(localStorage.getItem('cliHeight') ?? '260'));
 const outputEl = ref<HTMLElement>();
@@ -76,6 +74,20 @@ function scrollBottom() {
 
 function focusInput() {
   inputEl.value?.focus();
+}
+
+function handleInputKeydown(event: KeyboardEvent) {
+  // Some IMEs report key code 229 even when isComposing is false.
+  if (event.isComposing || event.keyCode === 229) return;
+
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    return send();
+  }
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    histNav(event.key === 'ArrowUp' ? -1 : 1);
+  }
 }
 
 async function send() {
@@ -168,11 +180,10 @@ function startResize(e: PointerEvent) {
 .cli-block.cmd { color: var(--text); }
 .cli-block.out { color: #20b8a6; }
 .prompt { color: #a78bfa; }
-.cursor { color: #a78bfa; font-size: 10px; vertical-align: middle; }
-.cursor.blink { animation: blink 1s step-end infinite; }
-@keyframes blink { 50% { opacity: 0; } }
-.cli-hidden-input {
-  position: absolute; opacity: 0; pointer-events: none; width: 0; height: 0;
+.cli-current-line { display: flex; gap: .6ch; }
+.cli-input {
+  flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; border-radius: 0;
+  background: transparent; color: inherit; font: inherit; caret-color: #a78bfa;
 }
 .cli-enter-active, .cli-leave-active { transition: transform 220ms cubic-bezier(0.4,0,0.2,1); }
 .cli-enter-from, .cli-leave-to { transform: translateY(100%); }
