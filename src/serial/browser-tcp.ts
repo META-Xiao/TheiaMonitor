@@ -12,7 +12,7 @@ export class BrowserTcpPort {
   private isOpen = false;
   private dataCallbacks: Array<(bytes: Uint8Array) => void> = [];
   private disconnectedCallback: (() => void) | null = null;
-  private streamResetCallback: (() => void) | null = null;
+  private streamResetCallback: ((connected: boolean) => void) | null = null;
 
   static isSupported(): boolean {
     return typeof WebSocket !== 'undefined' && typeof location !== 'undefined';
@@ -55,7 +55,7 @@ export class BrowserTcpPort {
           this.isOpen = true;
           resolve();
         } else if (message.type === 'client-connected' || message.type === 'client-disconnected') {
-          this.streamResetCallback?.();
+          this.streamResetCallback?.(message.type === 'client-connected');
         } else if (message.type === 'error') {
           fail(message.message || 'WiFi bridge error.');
         }
@@ -110,6 +110,6 @@ export class BrowserTcpPort {
 
   onData(callback: (bytes: Uint8Array) => void): void { this.dataCallbacks.push(callback); }
   onDisconnect(callback: () => void): void { this.disconnectedCallback = callback; }
-  onStreamReset(callback: () => void): void { this.streamResetCallback = callback; }
+  onStreamReset(callback: (connected: boolean) => void): void { this.streamResetCallback = callback; }
   getIsOpen(): boolean { return this.isOpen; }
 }
