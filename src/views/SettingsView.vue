@@ -130,7 +130,9 @@
               <div class="rf-tips-grid">
                 <code>res[0]</code><span>raw value of slot 0</span>
                 <code>res[5] / 1000.0</code><span>Speed mm/s → m/s</span>
-                <code>res[6] / 10.0</code><span>Servo angle ×0.1°</span>
+                <code>res[4] / 10</code><span>Yaw (°)</span>
+                <code>res[5] / 10</code><span>Pitch (°)</span>
+                <code>res[6] / 10</code><span>Roll (°)</span>
                 <code>res[2] / RAM_TOTAL * 100</code><span>FreeHeap as % of total</span>
                 <code>(ROM_TOTAL - res[2]) / ROM_TOTAL * 100</code><span>ROM used %</span>
                 <code>res[3] - 273</code><span>Kelvin → Celsius</span>

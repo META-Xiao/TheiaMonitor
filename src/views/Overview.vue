@@ -44,9 +44,10 @@
                 :key="card.id"
                 class="mini-card resource-card tz-card"
               >
-                <ServoCard v-if="card.isServo"
-                  :deg="servoDeg ?? '--'"
-                  :visual-deg="servoVisualDeg" />
+                <AttitudeCard v-if="card.attitude" :angles="card.attitude" />
+                <ServoCard v-else-if="card.isServo"
+                  :label="card.label.toLowerCase() === 'servo' ? 'Servo attitude' : card.label"
+                  :angle="card.angle" />
                 <SensorCard v-else
                   :label="card.label"
                   :value="card.value"
@@ -140,9 +141,9 @@ import VisionPane from "../components/VisionPane.vue";
 import BinOutputSimple from "../components/BinOutputSimple.vue";
 import SensorCard from "../components/SensorCard.vue";
 import ServoCard from "../components/ServoCard.vue";
+import AttitudeCard from "../components/AttitudeCard.vue";
 import { useTelemetry } from "../composables/useTelemetry";
 import { conn } from "../stores/connection";
-import { resourceSlots } from "../stores/resourceSlots";
 import { ReplayController } from "../serial/replay";
 import type { ReplayState } from "../serial/replay";
 import { RecordController } from "../serial/record";
@@ -183,29 +184,22 @@ recordCtrl.setEvents({
 
 const {
   mcuLogs, imageFps, imageManager, serialManager,
-  servoDeg, servoVisualDeg,
   overviewCards,
 } = useTelemetry();
 
 // telemetry-zone add/remove — shownIds controls display only, independent of slot.enabled
-const NETWORK_ID = 'network';
-const shownIds = ref<string[]>(
-  resourceSlots.map(s => `slot_${s.id}`).concat([NETWORK_ID])
-);
+const overviewIds = computed(() => overviewCards.value.map(card => card.id).join(','));
+const shownIds = ref(overviewCards.value.map(card => card.id));
 
 // keep shownIds in sync when slots are deleted
-watch(() => resourceSlots.length, () => {
-  const existing = new Set(resourceSlots.map(s => `slot_${s.id}`));
-  shownIds.value = shownIds.value.filter(id => id === NETWORK_ID || existing.has(id));
+watch(overviewIds, ids => {
+  const existing = new Set(ids.split(','));
+  shownIds.value = shownIds.value.filter(id => existing.has(id));
 });
 
-const hiddenSlotCards = computed(() => {
-  const all = [
-    ...resourceSlots.map(s => ({ id: `slot_${s.id}`, label: s.label })),
-    { id: NETWORK_ID, label: 'Network RX' },
-  ];
-  return all.filter(c => !shownIds.value.includes(c.id));
-});
+const hiddenSlotCards = computed(() =>
+  overviewCards.value.filter(card => !shownIds.value.includes(card.id))
+);
 
 function removeOverviewCard(id: string) {
   shownIds.value = shownIds.value.filter(x => x !== id);

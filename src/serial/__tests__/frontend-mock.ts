@@ -55,7 +55,7 @@ export function startFrontendMock(serialManager: TelemetrySerialManager): () => 
     () => `${ts()} [INFO] CPU usage: {cpu}%`,
     () => `${ts()} [INFO] RAM usage: {ram}%`,
     () => `${ts()} [INFO] Speed: {speed} mm/s`,
-    () => `${ts()} [INFO] Servo: {servo}°`,
+    () => `${ts()} [INFO] Yaw: {yaw}°`,
     () => `${ts()} [WARN] Frame drop detected`,
   ];
 
@@ -84,20 +84,24 @@ export function startFrontendMock(serialManager: TelemetrySerialManager): () => 
     const romFree  = Math.floor(32768 * (0.85 + Math.random() * 0.1));
     const ramFree  = Math.floor(2560  * (0.3  + Math.random() * 0.5));
     const speed    = Math.floor(90  + Math.random() * 390);
-    const servo    = Math.floor(80  + Math.random() * 820);
+    const yaw = Math.round(900 * Math.sin((t - 1) * Math.PI / 6));
+    const pitch = Math.round(300 * Math.sin((t - 1) * Math.PI / 8));
+    const roll = Math.round(450 * Math.sin((t - 1) * Math.PI / 5));
 
-    // resData = CPU(u8) + RAM(u16) + ROM(u16) + Speed(i16) + Servo(i16) = 9B
-    const resData = new Uint8Array(9);
-    resData[0] = cpu;
-    resData[1] = (ramFree >> 8) & 0xFF; resData[2] = ramFree & 0xFF;
-    resData[3] = (romFree >> 8) & 0xFF; resData[4] = romFree & 0xFF;
-    resData[5] = (speed >> 8) & 0xFF;   resData[6] = speed & 0xFF;
-    resData[7] = (servo >> 8) & 0xFF;   resData[8] = servo & 0xFF;
+    const resData = new Uint8Array(13);
+    const view = new DataView(resData.buffer);
+    view.setUint8(0, cpu);
+    view.setUint16(1, ramFree);
+    view.setUint16(3, romFree);
+    view.setInt16(5, speed);
+    view.setInt16(7, yaw);
+    view.setInt16(9, pitch);
+    view.setInt16(11, roll);
     serialManager.emit({
       type: 'FRAME',
       frame: {
         type: 'RESOURCE',
-        length: 9,
+        length: resData.length,
         resData,
         checksum: 0,
       },
@@ -108,7 +112,7 @@ export function startFrontendMock(serialManager: TelemetrySerialManager): () => 
       .replace('{cpu}', String(cpu))
       .replace('{ram}', String(ramFree))
       .replace('{speed}', String(speed))
-      .replace('{servo}', (servo / 10).toFixed(1));
+      .replace('{yaw}', (yaw / 10).toFixed(1));
     serialManager.emit({
       type: 'FRAME',
       frame: {
