@@ -8,6 +8,8 @@ import { ImageProcessManager } from '../serial/image-manager';
 import { startFrontendMock } from '../serial/__tests__/frontend-mock';
 
 const HISTORY = 12;
+const ATTITUDE_AXES = ['yaw', 'pitch', 'roll'] as const;
+export type AttitudeAngles = Record<typeof ATTITUDE_AXES[number], number | null>;
 
 export const serialManager = new TelemetrySerialManager();
 
@@ -77,7 +79,7 @@ serialManager.on((event) => {
   } else if (f.type === 'LOG') {
     trackRxBytes(4 + f.length);
   } else if (f.type === 'RESOURCE') {
-    trackRxBytes(15);
+    trackRxBytes(f.length + 4);
     current.value = resourceManager.getCurrentData();
     const d = current.value;
     if (d) {
@@ -123,14 +125,6 @@ export function useTelemetry() {
     const v = slotValue(3).value;
     return v !== null ? v.toFixed(2) : null;
   });
-  const servoDeg  = computed(() => {
-    const v = slotValue(4).value;
-    return v !== null ? v.toFixed(1) : null;
-  });
-  const servoVisualDeg = computed(() => {
-    const v = slotValue(4).value;
-    return v !== null ? Math.max(-42, Math.min(42, v - 45)) : 0;
-  });
   const romVal = computed(() => {
     if (!hasSignal.value) return null;
     const romFree = current.value!.res[1] ?? 0;
@@ -151,10 +145,10 @@ export function useTelemetry() {
 
   const overviewCards = computed(() => {
     const NS = 'No Signal';
-    type Card = { id: string; label: string; value: string; color: string; points: number[]; max: number; isServo: boolean; chartType: 'line' | 'delta' };
+    type Card = { id: string; label: string; value: string; color: string; points: number[]; max: number; isServo: boolean; angle: number | null; attitude?: AttitudeAngles; chartType: 'line' | 'delta' };
     const cards: Card[] = resourceSlots.map(slot => {
       const raw = current.value?.values[slot.id] ?? null;
-      const valid = raw !== null && !isNaN(raw as number);
+      const valid = raw !== null && Number.isFinite(raw);
       const display = valid
         ? `${Number.isInteger(raw) ? raw : (raw as number).toFixed(2)}${slot.unit ? ' ' + slot.unit : ''}`
         : NS;
@@ -166,15 +160,28 @@ export function useTelemetry() {
         points: slotPoints.value[slot.id] ?? [],
         max: 100,
         isServo: slot.label.toLowerCase().includes('servo'),
+        angle: valid ? raw : null,
         chartType: slot.chart === 'delta' ? 'delta' : 'line' as 'line' | 'delta',
       };
     });
+
+    const axisCards = ATTITUDE_AXES.map(axis => cards.find(card => card.label.trim().toLowerCase() === axis));
+    const firstAxisIndex = cards.findIndex(card => axisCards.includes(card));
+    if (firstAxisIndex !== -1) {
+      const [yaw, pitch, roll] = axisCards;
+      const attitude = { yaw: yaw?.angle ?? null, pitch: pitch?.angle ?? null, roll: roll?.angle ?? null };
+      const firstAxis = cards[firstAxisIndex];
+      for (let index = cards.length - 1; index >= 0; index--) {
+        if (axisCards.includes(cards[index])) cards.splice(index, 1);
+      }
+      cards.splice(firstAxisIndex, 0, { ...firstAxis, id: 'attitude', label: 'Attitude', attitude });
+    }
 
     cards.push({
       id: 'network', label: 'Network RX',
       value: networkRxLabel.value,
       color: '#6366f1',
-      points: networkPoints.value, max: 500, isServo: false, chartType: 'line',
+      points: networkPoints.value, max: 500, isServo: false, angle: null, chartType: 'line',
     });
 
     return cards;
@@ -205,7 +212,7 @@ export function useTelemetry() {
     current, mcuLogs, cliOutput, cliRunning, imageFps,
     slotPoints, networkPoints, networkRxKbps, networkRxLabel,
     resourceSlots, overviewCards,
-    hasSignal, cpuVal, ramVal, romVal, speedMs, servoDeg, servoVisualDeg,
+    hasSignal, cpuVal, ramVal, romVal, speedMs,
     cpuPoints, ramPoints, romPoints, speedPoints,
     slotValue,
   };

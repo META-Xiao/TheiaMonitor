@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ResourceFrameProcessor, ResourceDataStore, ProcessedResourceData } from '../resource-processor';
+import { FrameParser } from '../parser';
 import { ResourceFrame } from '../protocol';
+import { evalExpr } from '../../stores/resourceSlots';
 
 function makeFrame(resData: Uint8Array): ResourceFrame {
   return { type: 'RESOURCE', length: resData.length, resData, checksum: 0 };
@@ -31,7 +33,7 @@ describe('ResourceFrameProcessor', () => {
     expect(processed.res[2]).toBe(0x1234); // ROM
     expect(processed.res[3]).toBe(100);   // Speed
     expect(processed.res[4]).toBe(200);   // Servo
-    expect(processed.values).toHaveLength(5);
+    expect(processed.values.slice(4)).toEqual([20, NaN, NaN]);
     expect(processed.timestamp).toBeGreaterThan(0);
   });
 
@@ -44,6 +46,24 @@ describe('ResourceFrameProcessor', () => {
 
     const processed = processor.process(makeFrame(resData));
     expect(processed.res[3]).toBe(-100);
+  });
+
+  it.each([-45, 0, 45])('maps a legacy angle of %d° to Yaw only', (angle) => {
+    const data = new Uint8Array(9);
+    new DataView(data.buffer).setInt16(7, angle * 10);
+    expect(processor.process(makeFrame(data)).values.slice(4)).toEqual([angle, NaN, NaN]);
+  });
+
+  it('decodes independent axes from the complete protocol example', () => {
+    const encoded = Uint8Array.of(
+      0xEE, 0x00, 0x0D, 0x19, 0x04, 0x00, 0x08, 0x00, 0x03,
+      0xE8, 0xFF, 0x9C, 0x00, 0xFA, 0xFF, 0xCE, 0x6D,
+    );
+    const [decoded] = new FrameParser().parse(encoded);
+    expect(decoded).toMatchObject({ type: 'RESOURCE', length: 13 });
+    const data = processor.process(decoded as ResourceFrame);
+    expect(data.res.slice(4)).toEqual([-100, 250, -50]);
+    expect(data.values.slice(4)).toEqual([-10, 25, -5]);
   });
 
   it('should handle edge values 0 and max', () => {
@@ -68,6 +88,19 @@ describe('ResourceFrameProcessor', () => {
 
     const processed = processor.process(makeFrame(resData));
     expect(processed.res.length).toBeLessThan(5);
+  });
+});
+
+describe('resource expressions', () => {
+  it('supports a configured center offset and documented bit operations', () => {
+    expect(evalExpr('(res[0] - 1500) / 10', [1350])).toBe(-15);
+    expect(evalExpr('(res[0] << 8) | res[1]', [0x12, 0x34])).toBe(0x1234);
+    expect(evalExpr('(RAM_TOTAL - res[0]) / RAM_TOTAL * 100', [12288])).toBe(50);
+  });
+
+  it('rejects missing fields and code that is not a numeric formula', () => {
+    expect(evalExpr('res[4] | 0', [0])).toBeNaN();
+    expect(evalExpr('res[0].constructor(1)', [0])).toBeNaN();
   });
 });
 
