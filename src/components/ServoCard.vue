@@ -1,9 +1,9 @@
 <template>
   <div class="mini-head">
-    <span>Servo attitude</span><b>{{ deg }}°</b>
+    <span>{{ label }}</span><b>{{ angle === null ? '--' : `${angle.toFixed(1)}°` }}</b>
   </div>
   <div class="attitude">
-    <div class="sky" :style="{ transform: `rotate(${visualDeg}deg)` }">
+    <div class="sky" :style="{ transform: `translate(-50%, -50%) rotate(${visualDeg}deg)` }">
       <i />
     </div>
     <div class="aircraft">⌃</div>
@@ -14,7 +14,10 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{ deg: string; visualDeg: number }>();
+import { computed } from 'vue';
+
+const props = defineProps<{ label: string; angle: number | null }>();
+const visualDeg = computed(() => Math.max(-45, Math.min(45, props.angle ?? 0)));
 </script>
 
 <style scoped>
@@ -29,6 +32,7 @@ defineProps<{ deg: string; visualDeg: number }>();
 .mini-head b { color: var(--text); font-size: 15px; }
 .attitude {
   position: relative;
+  container-type: size;
   height: calc(100% - 30px);
   margin-top: 10px;
   border-radius: 16px;
@@ -37,7 +41,10 @@ defineProps<{ deg: string; visualDeg: number }>();
 }
 .sky {
   position: absolute;
-  inset: -32%;
+  left: 50%;
+  top: 50%;
+  width: 142cqmax;
+  aspect-ratio: 1;
   background: linear-gradient(#88c7ef 0 49%, #fff 49% 51%, #d9b06a 51%);
   transition: transform 0.45s ease;
 }

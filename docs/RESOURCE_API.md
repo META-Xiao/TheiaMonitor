@@ -2,6 +2,8 @@
 
 资源帧的字节布局见 [通信协议](telemetry_protocol.md#5-资源帧-0xee)。
 
+当前实现通过 `ProcessedResourceData.res` 返回原始字段，通过 `values` 返回配置公式计算的值。默认布局的索引 4、5、6 分别是 Yaw、Pitch、Roll，`values` 中的单位为度。旧 9 字节帧的 Pitch、Roll 没有数据，对应的 `values` 为 `NaN`。下文的 `servoAngle` 是旧版接口的字段名。
+
 ## 模块概述
 
 两个核心模块：

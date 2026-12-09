@@ -83,7 +83,7 @@ WiFi 图传默认不向 MCU 回送逐帧 `TACK`。使用需要等待确认的旧
 - [x] 串口通信层（WebSerial、帧解析、校验和，100+ 测试）
 - [x] 图传解析（灰度→RGBA、丢帧检测、FPS 统计）
 - [x] 日志解析与显示
-- [x] 资源帧解析（CPU/RAM/ROM/速度/舵机）
+- [x] 资源帧解析（CPU/RAM/ROM/速度/Yaw/Pitch/Roll，兼容旧版单角度帧）
 - [x] 主仪表板 UI（Overview / Vision / Settings，响应式）
 - [x] 截图 / 录制功能
 - [x] `useTelemetry` composable（串口+数据管理统一入口）
