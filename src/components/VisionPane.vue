@@ -1,14 +1,17 @@
 <template>
-  <div class="vision-pane" :class="{ embedded, fill }">
-    <div class="pane-head">
+  <div class="vision-pane" :class="{ embedded, fill, frameless }" :style="frameless ? { '--stream-ratio': streamRatio } : undefined">
+    <div v-if="!frameless" class="pane-head">
       <span>{{ title }}</span>
       <div v-if="showFps" class="pane-actions"><b>{{ fps > 0 ? fps.toFixed(1) + ' FPS' : '-- FPS' }}</b></div>
     </div>
     <div class="canvas-wrap">
-      <canvas ref="canvasEl" width="188" height="120" />
-      <div v-if="!hasSignal" class="no-signal">NO SIGNAL</div>
+      <div class="canvas-frame" :class="{ live: hasSignal }">
+        <canvas v-show="!frameless || hasSignal" ref="canvasEl" width="188" height="120" />
+        <div v-if="!hasSignal" class="no-signal">NO SIGNAL</div>
+        <slot name="overlay" />
+      </div>
     </div>
-    <div class="vision-foot">
+    <div v-if="!frameless" class="vision-foot">
       <span>{{ imageSize.w > 0 ? `Source ${imageSize.w}×${imageSize.h}` : 'Source --×--' }}</span>
       <div class="vision-controls">
         <button class="ctrl-btn" @click="feedPaused = !feedPaused" :title="feedPaused ? 'Resume feed' : 'Pause feed'">
@@ -24,23 +27,28 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Icon } from '@iconify/vue';
 import VideoRecordControls from './VideoRecordControls.vue';
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   fps: number;
   imageSize: { w: number; h: number };
   title?: string;
   embedded?: boolean;
   fill?: boolean;
+  frameless?: boolean;
   hasSignal?: boolean;
   showFps?: boolean;
   showRecording?: boolean;
-}>(), { title: 'Vision stream', embedded: false, fill: false, hasSignal: true, showFps: true, showRecording: true });
+}>(), { title: 'Vision stream', embedded: false, fill: false, frameless: false, hasSignal: true, showFps: true, showRecording: true });
 
 const canvasEl = ref<HTMLCanvasElement>();
 const feedPaused = ref(false);
+const streamRatio = computed(() => {
+  const { w, h } = props.imageSize;
+  return w > 0 && h > 0 ? w / h : 188 / 120;
+});
 
 function takeScreenshot() {
   const c = canvasEl.value;
@@ -151,5 +159,50 @@ defineExpose({
 }
 @media (max-width: 640px) {
   .vision-pane { height: 280px; }
+}
+
+.canvas-frame { display: contents; }
+.vision-pane.frameless {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.frameless .canvas-wrap {
+  inset: 0;
+  container-type: size;
+  background: transparent;
+  border-radius: 0;
+}
+.frameless .canvas-frame {
+  --feather: clamp(5px, 2cqw, 22px);
+  --edge-x: linear-gradient(to right, transparent, #000 var(--feather), #000 calc(100% - var(--feather)), transparent);
+  --edge-y: linear-gradient(to bottom, transparent, #000 var(--feather), #000 calc(100% - var(--feather)), transparent);
+  position: relative;
+  display: block;
+  width: min(100cqw, calc(100cqh * var(--stream-ratio)));
+  aspect-ratio: var(--stream-ratio);
+  border-radius: clamp(12px, 2.5cqw, 26px);
+  overflow: hidden;
+  isolation: isolate;
+}
+.frameless canvas {
+  display: block;
+  border-radius: inherit;
+  filter: none;
+  mask: var(--edge-x), var(--edge-y);
+  mask-composite: intersect;
+}
+.frameless .canvas-frame.live::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+  pointer-events: none;
+  backdrop-filter: blur(5px);
+  background: rgba(224, 239, 255, .07);
+  mask: linear-gradient(#000, #000), var(--edge-x), var(--edge-y);
+  mask-composite: subtract, intersect;
 }
 </style>
