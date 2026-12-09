@@ -1,4 +1,4 @@
-type TcpEvent = 'client-connected' | 'data' | 'listener-closed';
+type TcpEvent = 'client-connected' | 'client-disconnected' | 'data' | 'listener-closed';
 
 interface DesktopBridge {
   localIpv4(): Promise<string>;

@@ -5,6 +5,7 @@ import { TelemetryFrame, BAUDRATE } from './protocol';
 export type SerialEvent =
   | { type: 'CONNECTED'; info?: Record<string, unknown> }
   | { type: 'DISCONNECTED' }
+  | { type: 'PEER_CHANGED' }
   | { type: 'FRAME'; frame: TelemetryFrame }
   | { type: 'FRAME_ERROR'; error: FrameParseError }
   | { type: 'ERROR'; error: Error };
@@ -22,6 +23,9 @@ export class TelemetrySerialManager {
   private isReading = false;
   private readAbortController: AbortController | null = null;
   private mode: TransportMode = 'serial';
+  private tcpPeerConnected = false;
+  private writeGeneration = 0;
+  private writes = Promise.resolve();
 
   constructor() {
     // 旧固件需要逐帧确认，连续图传默认不回 TACK
@@ -29,7 +33,12 @@ export class TelemetrySerialManager {
     this.serialPort = new SerialPortManager();
     this.tcpPort = new TcpPortManager();
     this.frameParser = new FrameParser();
-    this.tcpPort.onStreamReset(() => { this.frameParser = new FrameParser(); });
+    this.tcpPort.onStreamReset(connected => {
+      this.frameParser = new FrameParser();
+      this.tcpPeerConnected = connected;
+      this.writeGeneration++;
+      this.emitEvent({ type: 'PEER_CHANGED' });
+    });
 
     this.tcpPort.onData((data: Uint8Array) => {
       if (!this.isReading || this.mode !== 'tcp') return;
@@ -48,7 +57,9 @@ export class TelemetrySerialManager {
     });
 
     this.tcpPort.onDisconnect(() => {
+      this.tcpPeerConnected = false;
       if (this.mode === 'tcp') {
+        this.writeGeneration++;
         this.isReading = false;
         this.emitEvent({ type: 'DISCONNECTED' });
       }
@@ -99,6 +110,7 @@ export class TelemetrySerialManager {
   /** TCP 连接 */
   async connectTcp(ip: string, port: number): Promise<void> {
     this.frameParser = new FrameParser();
+    this.tcpPeerConnected = false;
     console.log('[Manager] connectTcp called:', ip, port);
     try {
       await this.tcpPort.connect(ip, port);
@@ -114,6 +126,8 @@ export class TelemetrySerialManager {
   }
 
   async disconnect(): Promise<void> {
+    this.writeGeneration++;
+    this.tcpPeerConnected = false;
     this.isReading = false;
     if (this.readAbortController) { this.readAbortController.abort(); this.readAbortController = null; }
     if (this.mode === 'serial') await this.serialPort.close();
@@ -139,26 +153,44 @@ export class TelemetrySerialManager {
     return () => { this.rawHandlers.delete(handler); };
   }
 
+  isVehicleWritable(): boolean {
+    return this.isConnected() && (this.mode === 'serial' ? this.isReading : this.tcpPeerConnected);
+  }
+
   async write(data: Uint8Array): Promise<void> {
-    if (this.mode === 'serial') await this.serialPort.write(data);
-    else await this.tcpPort.write(data);
+    const generation = this.writeGeneration;
+    const port = this.mode === 'serial' ? this.serialPort : this.tcpPort;
+    const write = this.writes.then(() => {
+      if (generation !== this.writeGeneration) throw new Error('Connection changed before write.');
+      return port.write(data);
+    });
+    this.writes = write.catch(() => {});
+    await write;
   }
 
   private startReadingSerial(): void {
     if (this.isReading) return;
     this.isReading = true;
-    this.readAbortController = new AbortController();
-    this.readLoopSerial().catch((error) => {
+    const controller = new AbortController();
+    this.readAbortController = controller;
+    this.readLoopSerial(controller.signal).catch((error) => {
       if ((error as Error).name !== 'AbortError') {
         this.emitEvent({ type: 'ERROR', error: error instanceof Error ? error : new Error(String(error)) });
       }
+    }).finally(() => {
+      if (this.mode !== 'serial' || this.readAbortController !== controller) return;
+      this.isReading = false;
+      this.readAbortController = null;
+      this.writeGeneration++;
+      this.emitEvent({ type: 'DISCONNECTED' });
+      void this.serialPort.close().catch(error => console.error('Serial close failed:', error));
     });
   }
 
-  private async readLoopSerial(): Promise<void> {
+  private async readLoopSerial(signal: AbortSignal): Promise<void> {
     try {
       for await (const bytes of this.serialPort.readBytes()) {
-        if (!this.isReading) break;
+        if (signal.aborted) break;
         for (const h of this.rawHandlers) {
           try { h(bytes); } catch (e) { console.error(e); }
         }
@@ -172,7 +204,7 @@ export class TelemetrySerialManager {
         }
       }
     } catch (error) {
-      if (this.isReading) throw error;
+      if (!signal.aborted) throw error;
     }
   }
 
