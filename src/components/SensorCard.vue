@@ -2,12 +2,14 @@
   <div class="card-head">
     <span>{{ label }}</span><b>{{ value }}</b>
   </div>
-  <svg :viewBox="`0 0 ${viewW} ${viewH}`" preserveAspectRatio="none" class="card-chart">
-    <template v-if="points.length >= 2">
-      <path class="card-area" :d="areaPath(points, viewW, viewH, max, chartType === 'delta')" />
-      <path class="card-line" :d="chartType === 'delta' ? smoothPath(points, viewW, viewH, max) : linePath(points, viewW, viewH, max)" :style="color ? { stroke: color } : {}" />
-    </template>
-  </svg>
+  <slot>
+    <svg :viewBox="`0 0 ${viewW} ${viewH}`" preserveAspectRatio="none" class="card-chart">
+      <template v-if="points.length >= 2">
+        <path class="card-area" :d="areaPath(points, viewW, viewH, max, chartType === 'delta', min)" />
+        <path class="card-line" :d="chartType === 'delta' ? smoothPath(points, viewW, viewH, max, min) : linePath(points, viewW, viewH, max, min)" :style="color ? { stroke: color } : {}" />
+      </template>
+    </svg>
+  </slot>
 </template>
 
 <script setup lang="ts">
@@ -19,11 +21,12 @@ const props = withDefaults(defineProps<{
   color?: string
   points: number[]
   max?: number
+  min?: number
   padding?: number
   viewW?: number
   viewH?: number
   chartType?: 'line' | 'delta'
-}>(), { max: 100, padding: 9, viewW: 220, viewH: 88, chartType: 'line' });
+}>(), { max: 100, min: 0, padding: 9, viewW: 220, viewH: 88, chartType: 'line' });
 
 const { linePath, smoothPath, areaPath } = useChartPath(props.padding);
 </script>
