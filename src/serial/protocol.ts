@@ -15,6 +15,8 @@ export const FRAME_SIZE = {
 } as const;
 
 export const BAUDRATE = 115200;
+export const VEHICLE_RESOURCE_LENGTH = 17;
+export const LEGACY_ATTITUDE_RESOURCE_LENGTH = 13;
 
 /**
  * 像素格式 (Format 高4位)

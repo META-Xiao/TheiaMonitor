@@ -33,7 +33,7 @@ describe('ResourceFrameProcessor', () => {
     expect(processed.res[2]).toBe(0x1234); // ROM
     expect(processed.res[3]).toBe(100);   // Speed
     expect(processed.res[4]).toBe(200);   // Servo
-    expect(processed.values.slice(4)).toEqual([20, NaN, NaN]);
+    expect(processed.values.slice(4)).toEqual([20, NaN, NaN, NaN, NaN]);
     expect(processed.timestamp).toBeGreaterThan(0);
   });
 
@@ -51,10 +51,10 @@ describe('ResourceFrameProcessor', () => {
   it.each([-45, 0, 45])('maps a legacy angle of %d° to Yaw only', (angle) => {
     const data = new Uint8Array(9);
     new DataView(data.buffer).setInt16(7, angle * 10);
-    expect(processor.process(makeFrame(data)).values.slice(4)).toEqual([angle, NaN, NaN]);
+    expect(processor.process(makeFrame(data)).values.slice(4)).toEqual([angle, NaN, NaN, NaN, NaN]);
   });
 
-  it('decodes independent axes from the complete protocol example', () => {
+  it('maps legacy Pitch and Roll without reporting either as a wheel speed', () => {
     const encoded = Uint8Array.of(
       0xEE, 0x00, 0x0D, 0x19, 0x04, 0x00, 0x08, 0x00, 0x03,
       0xE8, 0xFF, 0x9C, 0x00, 0xFA, 0xFF, 0xCE, 0x6D,
@@ -62,8 +62,19 @@ describe('ResourceFrameProcessor', () => {
     const [decoded] = new FrameParser().parse(encoded);
     expect(decoded).toMatchObject({ type: 'RESOURCE', length: 13 });
     const data = processor.process(decoded as ResourceFrame);
-    expect(data.res.slice(4)).toEqual([-100, 250, -50]);
-    expect(data.values.slice(4)).toEqual([-10, 25, -5]);
+    expect(data.values.slice(3)).toEqual([1, -10, NaN, NaN, 25, -5]);
+  });
+
+  it('decodes the complete protocol example with signed wheel speeds and all three axes', () => {
+    const encoded = Uint8Array.of(
+      0xEE, 0x00, 0x11, 0x19, 0x04, 0x00, 0x08, 0x00, 0x00, 0xFA,
+      0xFF, 0x9C, 0x03, 0xE8, 0xFE, 0x0C, 0x00, 0xFA, 0xFF, 0xCE, 0x75,
+    );
+    const [decoded] = new FrameParser().parse(encoded);
+    expect(decoded).toMatchObject({ type: 'RESOURCE', length: 17 });
+    const data = processor.process(decoded as ResourceFrame);
+    expect(data.res.slice(4)).toEqual([-100, 1000, -500, 250, -50]);
+    expect(data.values.slice(3)).toEqual([0.25, -10, 1, -0.5, 25, -5]);
   });
 
   it('should handle edge values 0 and max', () => {

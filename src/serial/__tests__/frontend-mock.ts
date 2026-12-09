@@ -1,5 +1,5 @@
 import { TelemetrySerialManager } from '../manager';
-import { PixelFormat, Codec, makeFormat } from '../protocol';
+import { PixelFormat, Codec, makeFormat, VEHICLE_RESOURCE_LENGTH } from '../protocol';
 
 /**
  * 前端开发用 mock：通过真实的 TelemetrySerialManager.emit() 注入帧，
@@ -83,20 +83,22 @@ export function startFrontendMock(serialManager: TelemetrySerialManager): () => 
     const cpu      = Math.floor(30 + Math.random() * 55);
     const romFree  = Math.floor(32768 * (0.85 + Math.random() * 0.1));
     const ramFree  = Math.floor(2560  * (0.3  + Math.random() * 0.5));
-    const speed    = Math.floor(90  + Math.random() * 390);
+    const left = Math.round(1000 + Math.sin(t / 3) * 360);
+    const right = Math.round(920 + Math.cos(t / 4) * 280);
+    const speed = Math.trunc((left + right) / 2);
     const yaw = Math.round(900 * Math.sin((t - 1) * Math.PI / 6));
-    const pitch = Math.round(300 * Math.sin((t - 1) * Math.PI / 8));
-    const roll = Math.round(450 * Math.sin((t - 1) * Math.PI / 5));
 
-    const resData = new Uint8Array(13);
+    const resData = new Uint8Array(VEHICLE_RESOURCE_LENGTH);
     const view = new DataView(resData.buffer);
     view.setUint8(0, cpu);
     view.setUint16(1, ramFree);
     view.setUint16(3, romFree);
     view.setInt16(5, speed);
     view.setInt16(7, yaw);
-    view.setInt16(9, pitch);
-    view.setInt16(11, roll);
+    view.setInt16(9, left);
+    view.setInt16(11, right);
+    view.setInt16(13, Math.round(300 * Math.sin((t - 1) * Math.PI / 8)));
+    view.setInt16(15, Math.round(450 * Math.sin((t - 1) * Math.PI / 5)));
     serialManager.emit({
       type: 'FRAME',
       frame: {
@@ -108,7 +110,7 @@ export function startFrontendMock(serialManager: TelemetrySerialManager): () => 
     });
 
     // LOG 帧 (0xDD)
-    const tpl = logMessages[Math.floor(Math.random() * logMessages.length)]()
+    const log = logMessages[Math.floor(Math.random() * logMessages.length)]()
       .replace('{cpu}', String(cpu))
       .replace('{ram}', String(ramFree))
       .replace('{speed}', String(speed))
@@ -117,8 +119,8 @@ export function startFrontendMock(serialManager: TelemetrySerialManager): () => 
       type: 'FRAME',
       frame: {
         type: 'LOG',
-        length: tpl.length,
-        logData: tpl,
+        length: log.length,
+        logData: log,
         checksum: 0,
       },
     });

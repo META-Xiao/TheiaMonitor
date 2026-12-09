@@ -50,7 +50,7 @@ function expectedPayloadSize(pixelFormat: PixelFormat, width: number, height: nu
  *   WAIT_HEADER
  *     → 读到 0xCC → READ_IMAGE_DATA (读22569字节)
  *     → 读到 0xDD → READ_LOG_DATA (读长度，然后读日志+校验)
- *     → 读到 0xEE → READ_RESOURCE_DATA (读17字节)
+ *     → 读到 0xEE → READ_RESOURCE_DATA (按 Length 读取)
  *     → 其他字节 → 丢弃，继续等待
  */
 export class FrameParser {

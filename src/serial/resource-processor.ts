@@ -1,5 +1,5 @@
-import { ResourceFrame } from './protocol';
-import { resourceSlots, SLOT_BYTES, evalExpr } from '../stores/resourceSlots';
+import { LEGACY_ATTITUDE_RESOURCE_LENGTH, VEHICLE_RESOURCE_LENGTH, type ResourceFrame } from './protocol';
+import { AXLE_SPEED_EXPRESSION, LEGACY_SPEED_EXPRESSION, resourceSlots, SLOT_BYTES, evalExpr, hasStandardResourceLayout } from '../stores/resourceSlots';
 
 export interface ProcessedResourceData {
   res: number[];      // 按 slot 顺序的原始整数值
@@ -31,7 +31,18 @@ export class ResourceFrameProcessor {
       res.push(v);
       offset += bytes;
     }
-    const values = resourceSlots.map(slot => evalExpr(slot.expr, res));
+    const standard = hasStandardResourceLayout.value;
+    if (standard && view.byteLength === LEGACY_ATTITUDE_RESOURCE_LENGTH) {
+      res[7] = res[5];
+      res[8] = res[6];
+      delete res[5];
+      delete res[6];
+    }
+    const values = resourceSlots.map(slot => {
+      const expr = standard && view.byteLength < VEHICLE_RESOURCE_LENGTH && slot.id === 3 && slot.expr === AXLE_SPEED_EXPRESSION
+        ? LEGACY_SPEED_EXPRESSION : slot.expr;
+      return evalExpr(expr, res);
+    });
     return { res, values, timestamp: Date.now() };
   }
 
