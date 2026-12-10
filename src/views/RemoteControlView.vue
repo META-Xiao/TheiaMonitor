@@ -5,17 +5,6 @@
     </header>
 
     <div class="cockpit">
-      <VehicleSetup
-        class="setup-panel"
-        :compact="isTouchLayout"
-        :connected="!!serialName"
-        :busy="profileBusy"
-        :disabled="!serialName || serialBusy || profileBusy"
-        :message="profileMessage"
-        :profile="vehicleProfile"
-        @read="readVehicleProfile()"
-        @apply="applyVehicleProfile"
-      />
       <VisionPane
         ref="visionPane"
         class="remote-vision"
@@ -67,7 +56,7 @@
           :disabled="serialBusy || profileBusy"
           @click="toggleRemote"
         >
-          <span>{{ remoteStatus === 'arming' ? 'Arming…' : 'Enable remote' }}</span>
+          <span>{{ profileBusy ? 'Reading vehicle…' : remoteStatus === 'arming' ? 'Arming…' : 'Enable remote' }}</span>
           <span class="switch-track" aria-hidden="true"></span>
         </button>
         <p v-if="remoteMessage" class="remote-message" role="status">{{ remoteMessage }}</p>
@@ -161,11 +150,10 @@ import PageHeading from '../components/PageHeading.vue';
 import RemoteSerialDialog from '../components/RemoteSerialDialog.vue';
 import SensorCard from '../components/SensorCard.vue';
 import YawIndicator from '../components/YawIndicator.vue';
-import VehicleSetup from '../components/VehicleSetup.vue';
 import VisionPane from '../components/VisionPane.vue';
 import { useTelemetry } from '../composables/useTelemetry';
 import { REMOTE_MAX_TARGET, REMOTE_TIMEOUT_MS, RemoteSession, type RemoteInput, type RemoteStatus } from '../serial/remote-control';
-import { RemoteProfileClient, RemoteProfileRejected, type VehicleProfile, type VehicleSettings } from '../serial/remote-profile';
+import { RemoteProfileClient, type VehicleProfile } from '../serial/remote-profile';
 import { RemoteSerialLink } from '../serial/remote-serial';
 import { SerialPortManager } from '../serial/port';
 import { useChartPath } from '../composables/useChartPath';
@@ -269,9 +257,6 @@ const serialBaud = ref(115200);
 const serialMessage = ref('');
 const vehicleProfile = ref<VehicleProfile | null>(null);
 const profileBusy = ref(false);
-const profileMessage = ref('');
-const PROFILE_BUSY_RETRIES = 3;
-const PROFILE_BUSY_RETRY_MS = 250;
 let linkGeneration = 0;
 let disposed = false;
 const relevantKeys = new Set(['Space', ...keyGroups.flatMap(group => group.keys.map(key => key.code))]);
@@ -451,11 +436,11 @@ function toggleRemote() {
     return;
   }
   if (!vehicleProfile.value) {
-    remoteMessage.value = 'Read Vehicle Setup before enabling remote control.';
+    void readVehicleProfile();
     return;
   }
   if (!isTouchLayout.value) remoteView.value?.focus({ preventScroll: true });
-  remoteSession.arm();
+  remoteSession.arm(vehicleProfile.value.angle);
 }
 
 function clearVehicleProfile() {
@@ -463,57 +448,24 @@ function clearVehicleProfile() {
   profileClient.cancel('Remote serial disconnected.');
   vehicleProfile.value = null;
   profileBusy.value = false;
-  profileMessage.value = '';
 }
 
-function readVehicleProfile() {
-  return updateVehicleProfile(() => profileClient.getProfile());
-}
-
-function applyVehicleProfile(settings: VehicleSettings) {
-  const profile = vehicleProfile.value;
-  if (profile) void updateVehicleProfile(() => profileClient.setProfile(profile, settings), true);
-}
-
-async function updateVehicleProfile(request: () => Promise<VehicleProfile>, applying = false) {
-  if (!remoteSerial.connected || serialBusy.value || profileBusy.value) return;
+async function readVehicleProfile() {
+  if (!remoteSerial.connected || serialBusy.value || profileBusy.value || profileClient.isWriting || remoteSession.isWriting) return;
   const generation = linkGeneration;
   profileBusy.value = true;
-  profileMessage.value = '';
-  exitRemote();
+  remoteMessage.value = '';
   try {
-    const idle = await waitForRemoteWrites();
+    const profile = await profileClient.getProfile();
     if (generation !== linkGeneration) return;
-    if (!idle || profileClient.isWriting) {
-      profileMessage.value = 'Serial write in progress. Try again shortly.';
-      return;
-    }
-    const profile = await requestVehicleProfile(request, generation, applying ? PROFILE_BUSY_RETRIES : 0);
-    if (!profile || generation !== linkGeneration) return;
     vehicleProfile.value = profile;
-    remoteMessage.value = '';
-    profileMessage.value = applying ? 'Settings applied.' : '';
   } catch (error) {
     if (generation !== linkGeneration) return;
-    if (!applying || !(error instanceof RemoteProfileRejected)) vehicleProfile.value = null;
-    profileMessage.value = error instanceof Error ? error.message : String(error);
+    vehicleProfile.value = null;
+    remoteMessage.value = error instanceof Error ? error.message : String(error);
   } finally {
     if (generation === linkGeneration) profileBusy.value = false;
   }
-}
-
-async function requestVehicleProfile(request: () => Promise<VehicleProfile>, generation: number, retries: number) {
-  while (generation === linkGeneration) {
-    try {
-      return await request();
-    } catch (error) {
-      if (!(error instanceof RemoteProfileRejected) || error.reason !== 'busy' || retries === 0) throw error;
-      retries--;
-      await new Promise<void>(resolve => setTimeout(resolve, PROFILE_BUSY_RETRY_MS));
-      if (profileClient.isWriting) throw error;
-    }
-  }
-  return null;
 }
 
 function showSerialSetup() {
@@ -650,12 +602,11 @@ onUnmounted(() => {
 }
 .cockpit {
   display: grid;
-  grid-template-columns: clamp(120px, 13vw, 210px) minmax(0, 1fr) clamp(120px, 13vw, 210px);
-  grid-template-areas: 'setup vision control' 'setup metrics control';
+  grid-template-columns: minmax(0, 1fr) clamp(120px, 13vw, 210px);
+  grid-template-areas: 'vision control' 'metrics control';
   gap: 12px;
   align-items: center;
 }
-.setup-panel { grid-area: setup; align-self: start; max-height: 100%; overflow: auto; }
 .cockpit .remote-vision {
   grid-area: vision;
   width: 100%;
@@ -807,7 +758,7 @@ kbd.held { background: #a8e5d7; color: #123c35; border-color: #409988; }
     flex: 1;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: minmax(140px, 1fr) auto auto;
-    grid-template-areas: 'vision vision' 'left right' 'setup control';
+    grid-template-areas: 'vision vision' 'left right' 'control control';
     align-items: stretch;
     gap: 10px;
   }
@@ -815,7 +766,6 @@ kbd.held { background: #a8e5d7; color: #123c35; border-color: #409988; }
   .stream-hud, .stream-fps { font-size: 10px; }
   .control-panel { grid-template-rows: auto; }
   .remote-switch { min-height: 44px; }
-  .setup-panel { align-self: end; overflow: visible; }
 }
 
 .touch-controls { min-width: 0; align-self: end; }
@@ -914,7 +864,7 @@ kbd.held { background: #a8e5d7; color: #123c35; border-color: #409988; }
 @media (orientation: landscape) {
   .remote-view { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: 10px; }
   .remote-header { margin-bottom: clamp(6px, 1.8vh, 18px); }
-  .cockpit { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); grid-template-areas: 'setup vision control'; }
+  .cockpit { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); grid-template-areas: 'vision control'; }
   .cockpit .remote-vision { height: 100%; min-height: 0; max-height: none; aspect-ratio: auto; }
 }
 
@@ -929,7 +879,7 @@ kbd.held { background: #a8e5d7; color: #123c35; border-color: #409988; }
 @media (orientation: landscape) and (max-width: 640px), (orientation: landscape) and (pointer: coarse) {
   .cockpit {
     grid-template-rows: minmax(0, 1fr) auto auto;
-    grid-template-areas: 'vision vision' 'left right' 'setup control';
+    grid-template-areas: 'vision vision' 'left right' 'control control';
   }
 }
 

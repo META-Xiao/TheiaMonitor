@@ -1,6 +1,7 @@
 export const REMOTE_PERIOD_MS = 50;
 export const REMOTE_TIMEOUT_MS = 250;
 export const REMOTE_MAX_TARGET = 1000;
+export const REMOTE_MAX_ANGLE_MDEG = 45000;
 const ARM_TIMEOUT_MS = 1000;
 const ID_PATTERN = '[0-9A-F]{8}';
 const encoder = new TextEncoder();
@@ -47,12 +48,13 @@ export function decodeRemoteReply(text: string, flags: number): Reply | null {
 
 export type RemoteInput = { throttle: number; steering: number; brake?: boolean };
 export type RemoteStatus = 'off' | 'arming' | 'active';
-type Write = { kind: 'arm' | 'neutral' | 'motion' | 'brake' | 'disarm'; command: string };
+type Write = { kind: 'arm' | 'neutral' | 'angle' | 'brake' | 'disarm'; command: string };
 
 export class RemoteSession {
   private request: string | null = null;
   private session: string | null = null;
   private sequence = 0;
+  private angleLimit = 0;
   private armDeadline = 0;
   private primed = false;
   private armTimer: ReturnType<typeof setTimeout> | undefined;
@@ -70,12 +72,17 @@ export class RemoteSession {
     private readonly notify: (state: RemoteStatus, message?: string) => void,
   ) {}
 
-  arm(): void {
+  arm(angleLimit: number): void {
     if (this.request || this.session || this.sending) return;
     if (!this.canWrite()) {
       this.notify('off', 'Connect a vehicle first.');
       return;
     }
+    if (!Number.isInteger(angleLimit) || angleLimit < 1 || angleLimit > REMOTE_MAX_ANGLE_MDEG) {
+      this.notify('off', 'Vehicle steering limit is invalid.');
+      return;
+    }
+    this.angleLimit = angleLimit;
     this.request = remoteRequestId();
     this.armDeadline = performance.now() + ARM_TIMEOUT_MS;
     this.armTimer = setTimeout(() => this.stop('Vehicle did not confirm remote control.'), ARM_TIMEOUT_MS);
@@ -105,7 +112,7 @@ export class RemoteSession {
     this.sequence = 1;
     this.lastTick = performance.now();
     this.driveTimer = setInterval(() => this.refresh(true), REMOTE_PERIOD_MS);
-    this.enqueue({ kind: 'neutral', command: `rc motion ${reply.session} 0 0 0` });
+    this.enqueue({ kind: 'neutral', command: `rc angle ${reply.session} 0 0 0` });
   }
 
   refresh(advance = false): void {
@@ -125,6 +132,7 @@ export class RemoteSession {
     clearTimeout(this.armTimer);
     clearInterval(this.driveTimer);
     this.request = this.session = null;
+    this.angleLimit = 0;
     this.primed = false;
     this.pending = undefined;
     this.notify('off', message);
@@ -152,14 +160,14 @@ export class RemoteSession {
       return;
     }
     const target = (value: number) => Number.isFinite(value)
-      ? Math.round(Math.max(-REMOTE_MAX_TARGET, Math.min(REMOTE_MAX_TARGET, value))) : 0;
-    const throttle = target(input.throttle);
-    const steering = target(input.steering);
-    this.enqueue({ kind: 'motion', command: `rc motion ${this.session} ${seq} ${throttle} ${steering}` });
+      ? Math.max(-REMOTE_MAX_TARGET, Math.min(REMOTE_MAX_TARGET, value)) : 0;
+    const throttle = Math.round(target(input.throttle));
+    const angle = Math.round(target(input.steering) * this.angleLimit / REMOTE_MAX_TARGET);
+    this.enqueue({ kind: 'angle', command: `rc angle ${this.session} ${seq} ${throttle} ${angle}` });
   }
 
   private enqueue(next: Write): void {
-    if ((this.pending?.kind === 'brake' || this.pending?.kind === 'disarm') && next.kind === 'motion') return;
+    if ((this.pending?.kind === 'brake' || this.pending?.kind === 'disarm') && next.kind === 'angle') return;
     this.pending = next;
     if (!this.sending) this.drainTask = this.drain();
   }
