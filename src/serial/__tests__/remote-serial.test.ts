@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { calculateChecksum, CliFlags, FRAME_TYPE } from '../protocol';
 import { RemoteSession } from '../remote-control';
+import { RemoteProfileClient } from '../remote-profile';
 import { RemoteSerialLink } from '../remote-serial';
 
 function serialDevice() {
@@ -33,15 +34,25 @@ describe('dedicated remote serial connection', () => {
   it('opens at 8N1 without arming, receives fragmented CLI replies, and resets on serial EOF', async () => {
     const { port, incoming, writes } = serialDevice();
     const status = vi.fn();
-    const link = new RemoteSerialLink(frame => session.acceptReply(frame.text, frame.flags), reason => session.resetLink(reason));
+    const profileClient = new RemoteProfileClient(bytes => link.write(bytes));
+    const link = new RemoteSerialLink(frame => {
+      profileClient.acceptReply(frame.text, frame.flags);
+      session.acceptReply(frame.text, frame.flags);
+    }, reason => session.resetLink(reason));
     const session = new RemoteSession(bytes => link.write(bytes), () => link.connected, () => ({ throttle: 0, steering: -1000 }), status);
     try {
       expect(await link.open(115200)).toBe('CH340');
       expect(port.open).toHaveBeenCalledWith({ baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none' });
       expect(writes).toEqual([]);
-      session.arm();
-      await vi.waitFor(() => expect(writes[0]).toMatch(/^rc arm [0-9A-F]{8} /));
-      const request = writes[0].split(' ')[2];
+      const reading = profileClient.getProfile();
+      await vi.waitFor(() => expect(writes[0]).toMatch(/^rc get [0-9A-F]{8} /), { interval: 1 });
+      const profileFrame = reply(`rc profile ${writes[0].split(' ')[2]} da 2000 2000 23000 23000 160 150`);
+      incoming.enqueue(profileFrame.subarray(0, 6));
+      incoming.enqueue(profileFrame.subarray(6));
+      const profile = await reading;
+      session.arm(profile.angle);
+      await vi.waitFor(() => expect(writes[1]).toMatch(/^rc arm [0-9A-F]{8} /), { interval: 1 });
+      const request = writes[1].split(' ')[2];
       const frame = reply(`rc armed ${request} 0000002A`);
       const corrupted = frame.slice();
       corrupted[corrupted.length - 1] ^= 1;
@@ -50,7 +61,10 @@ describe('dedicated remote serial connection', () => {
       expect(status).toHaveBeenLastCalledWith('arming');
       incoming.enqueue(frame.subarray(5));
       await vi.waitFor(() => expect(status).toHaveBeenLastCalledWith('active'));
-      expect(writes[1]).toBe('rc motion 0000002A 0 0 0 *28B4\n');
+      expect(writes[2]).toBe('rc angle 0000002A 0 0 0 *DBFE\n');
+      session.refresh();
+      await session.whenIdle();
+      expect(writes[3]).toMatch(/^rc angle 0000002A 1 0 -23000 /);
       incoming.close();
       await vi.waitFor(() => expect(status).toHaveBeenLastCalledWith('off', 'Remote serial disconnected.'));
       expect(link.connected).toBe(false);

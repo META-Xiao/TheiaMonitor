@@ -35,7 +35,7 @@ describe('remote control protocol', () => {
 
   it('waits for a matching arm reply and sends zero before the first periodic target', async () => {
     const { session, writes, state, readInput, accept } = setup();
-    session.arm();
+    session.arm(45000);
     session.acceptReply('rc armed 00000000 0000002A', 1);
     await vi.advanceTimersByTimeAsync(50);
     expect(writes).toHaveLength(1);
@@ -43,18 +43,18 @@ describe('remote control protocol', () => {
     accept();
     await vi.advanceTimersByTimeAsync(0);
     expect(state).toHaveBeenLastCalledWith('active');
-    expect(writes[1]).toBe('rc motion 0000002A 0 0 0 *28B4\n');
+    expect(writes[1]).toBe('rc angle 0000002A 0 0 0 *DBFE\n');
     await vi.advanceTimersByTimeAsync(50);
-    expect(writes[2]).toBe('rc motion 0000002A 1 1000 1000 *1AAA\n');
+    expect(writes[2]).toBe('rc angle 0000002A 1 1000 45000 *AB32\n');
     session.stop();
     expect(writes[3]).toBe('rc disarm 0000002A *FF16\n');
     await vi.advanceTimersByTimeAsync(250);
     expect(writes).toHaveLength(4);
   });
 
-  it('ignores an extra field in the arm reply and sends normalized motion, including steering release', async () => {
+  it('ignores an extra arm field and sends steering within the vehicle limit, including release', async () => {
     const { session, writes, state, readInput, accept } = setup();
-    session.arm();
+    session.arm(24100);
     const request = writes[0].split(' ')[2];
     session.acceptReply(`rc armed 2 ${request} 0000002A`, 1);
     await session.whenIdle();
@@ -63,19 +63,31 @@ describe('remote control protocol', () => {
 
     accept();
     await session.whenIdle();
-    expect(writes[1]).toMatch(/^rc motion 0000002A 0 0 0 /);
+    expect(writes[1]).toMatch(/^rc angle 0000002A 0 0 0 /);
     session.refresh();
     await vi.advanceTimersByTimeAsync(100);
-    expect(writes.slice(2, 5).map(line => line.split(' ').slice(4, 6))).toEqual(Array(3).fill(['1000', '1000']));
+    expect(writes.slice(2, 5).map(line => line.split(' ').slice(4, 6))).toEqual(Array(3).fill(['1000', '24100']));
     readInput.mockReturnValue({ throttle: 1000, steering: 0, brake: false });
     session.refresh();
-    expect(writes[5]).toMatch(/^rc motion 0000002A 4 1000 0 /);
+    expect(writes[5]).toMatch(/^rc angle 0000002A 4 1000 0 /);
+    readInput.mockReturnValue({ throttle: -1000, steering: -500, brake: false });
+    await session.whenIdle();
+    session.refresh();
+    expect(writes[6]).toMatch(/^rc angle 0000002A 5 -1000 -12050 /);
     session.stop();
+  });
+
+  it('does not arm with an invalid vehicle angle limit', () => {
+    const { session, writes, state } = setup();
+    session.arm(0);
+    session.arm(45001);
+    expect(writes).toEqual([]);
+    expect(state).toHaveBeenLastCalledWith('off', 'Vehicle steering limit is invalid.');
   });
 
   it('times out without movement when firmware does not confirm', async () => {
     const { session, writes, state, accept } = setup();
-    session.arm();
+    session.arm(28000);
     await vi.advanceTimersByTimeAsync(1000);
     accept();
     expect(writes).toHaveLength(1);
@@ -89,7 +101,7 @@ describe('remote control protocol', () => {
       writes.push(decoder.decode(bytes));
       return new Promise<void>(resolve => { finish = resolve; });
     });
-    session.arm();
+    session.arm(28000);
     accept();
     session.refresh();
     await vi.advanceTimersByTimeAsync(100);
@@ -98,13 +110,13 @@ describe('remote control protocol', () => {
     expect(state).toHaveBeenLastCalledWith('arming');
     finish();
     await vi.advanceTimersByTimeAsync(0);
-    expect(writes[1]).toBe('rc motion 0000002A 0 0 0 *28B4\n');
+    expect(writes[1]).toBe('rc angle 0000002A 0 0 0 *DBFE\n');
     expect(state).toHaveBeenLastCalledWith('active');
   });
 
   it('keeps pending brake ahead of a newer drive while a write is in progress', async () => {
     const { session, writes, write, readInput, accept } = setup();
-    session.arm();
+    session.arm(28000);
     await vi.advanceTimersByTimeAsync(0);
     let finish = () => {};
     accept();
@@ -121,7 +133,7 @@ describe('remote control protocol', () => {
 
   it('drops queued movement on peer replacement', async () => {
     const { session, write, writes, state, accept } = setup();
-    session.arm();
+    session.arm(28000);
     await vi.advanceTimersByTimeAsync(0);
     let finish = () => {};
     write.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
@@ -136,7 +148,7 @@ describe('remote control protocol', () => {
 
   it('drops a queued turn when control is stopped while a drive write is in flight', async () => {
     const { session, write, writes, readInput, state, accept } = setup();
-    session.arm();
+    session.arm(28000);
     accept();
     await session.whenIdle();
 
@@ -156,14 +168,14 @@ describe('remote control protocol', () => {
     await session.whenIdle();
     await vi.advanceTimersByTimeAsync(250);
     expect(writes.slice(2)).toEqual([
-      expect.stringMatching(/^rc motion 0000002A 1 1000 0 /),
+      expect.stringMatching(/^rc angle 0000002A 1 1000 0 /),
       'rc disarm 0000002A *FF16\n',
     ]);
   });
 
   it('drops active control on a failed write', async () => {
     const { session, write, state, accept } = setup();
-    session.arm();
+    session.arm(28000);
     await vi.advanceTimersByTimeAsync(0);
     write.mockRejectedValueOnce(new Error('closed'));
     accept();
