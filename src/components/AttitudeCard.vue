@@ -1,16 +1,25 @@
 <template>
   <div class="attitude-heading">Attitude</div>
-  <div class="attitude-stage" :class="{ 'has-signal': hasSignal }" aria-hidden="true">
-    <div class="attitude-grid" />
-    <div class="attitude-camera">
-      <div class="aircraft" :style="aircraftStyle">
-        <div class="aircraft-wings" />
-        <div class="aircraft-tail" />
-        <div class="aircraft-body" />
-        <div class="aircraft-canopy" />
-        <div class="aircraft-fin" />
-      </div>
+  <div class="yaw-scale" aria-hidden="true">
+    <div class="yaw-track">
+      <span
+        v-for="tick in yawTicks"
+        :key="tick.angle"
+        class="yaw-tick"
+        :class="{ 'yaw-zero': tick.angle === 0 }"
+        :style="{ left: `${yawPercent(tick.angle)}%` }"
+      >{{ tick.label }}</span>
+      <span
+        v-if="yawPosition !== null"
+        class="yaw-slider"
+        :class="{ 'yaw-wrap': yawWraps }"
+        :style="{ left: `${yawPosition}%` }"
+      />
     </div>
+  </div>
+  <div class="attitude-stage" :class="{ 'has-signal': hasSignal }" aria-hidden="true">
+    <div class="attitude-horizon" :style="horizonStyle" />
+    <div class="aircraft-marker">⌃</div>
   </div>
   <dl class="attitude-readings">
     <div>
@@ -33,9 +42,32 @@ import { computed, ref, watch } from 'vue';
 import type { AttitudeAngles } from '../composables/useTelemetry';
 
 const props = defineProps<{ angles: AttitudeAngles }>();
-const yawRotation = ref(0);
+const yawTicks = [
+  { angle: -180, label: '−180°' },
+  { angle: -90, label: '−90°' },
+  { angle: 0, label: '0°' },
+  { angle: 90, label: '+90°' },
+  { angle: 180, label: '+180°' },
+];
+const yawWraps = ref(false);
 const rollRotation = ref(0);
 const hasSignal = computed(() => Object.values(props.angles).some(angle => angle !== null));
+
+function yawPercent(angle: number): number {
+  return (angle + 180) / 3.6;
+}
+
+const yawPosition = computed(() => {
+  const yaw = props.angles.yaw;
+  if (yaw === null) return null;
+  const wrapped = ((yaw % 360 + 540) % 360) - 180;
+  return yawPercent(wrapped === -180 && yaw > 0 ? 180 : wrapped);
+});
+
+// A heading across the seam belongs at the other endpoint immediately.
+watch(yawPosition, (position, previous) => {
+  yawWraps.value = position !== null && previous !== null && Math.abs(position - previous) > 50;
+});
 
 // Keep the turn continuous when an angle wraps from +180° to -180°.
 function nearestRotation(previous: number, target: number): number {
@@ -43,16 +75,16 @@ function nearestRotation(previous: number, target: number): number {
   return previous + ((delta + 540) % 360 - 180);
 }
 
-watch(() => props.angles.yaw, angle => {
-  yawRotation.value = nearestRotation(yawRotation.value, angle ?? 0);
-}, { immediate: true });
 watch(() => props.angles.roll, angle => {
   rollRotation.value = nearestRotation(rollRotation.value, angle ?? 0);
 }, { immediate: true });
 
-const aircraftStyle = computed(() => ({
-  transform: `rotateZ(${yawRotation.value}deg) rotateX(${-(props.angles.pitch ?? 0)}deg) rotateY(${rollRotation.value}deg)`,
-}));
+const horizonStyle = computed(() => {
+  const pitch = Math.max(-90, Math.min(90, props.angles.pitch ?? 0));
+  return {
+    transform: `translate(-50%, -50%) rotate(${-rollRotation.value}deg) translateY(${pitch / 1.8}cqh)`,
+  };
+});
 
 function formatAngle(angle: number | null): string {
   return angle === null ? '--' : `${angle.toFixed(1)}°`;
@@ -65,72 +97,89 @@ function formatAngle(angle: number | null): string {
   font-size: 11px;
   font-weight: 900;
 }
+.yaw-scale {
+  position: relative;
+  flex: 0 0 22px;
+  margin-top: 3px;
+}
+.yaw-track {
+  position: absolute;
+  top: 13px;
+  left: 11px;
+  right: 11px;
+  height: 1px;
+  background: var(--text-dim);
+}
+.yaw-tick {
+  position: absolute;
+  top: -13px;
+  color: var(--text-dim);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 9px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.yaw-tick::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  width: 1px;
+  height: 4px;
+  background: currentColor;
+}
+.yaw-zero { color: var(--text); }
+.yaw-zero::after {
+  top: 9px;
+  height: 5px;
+}
+.yaw-slider {
+  position: absolute;
+  top: 2px;
+  width: 10px;
+  height: 7px;
+  transform: translateX(-50%);
+  background: #80daf5;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  transition: left 180ms ease-out;
+}
+.yaw-slider.yaw-wrap { transition: none; }
 .attitude-stage {
   position: relative;
   flex: 1;
   min-height: 0;
-  margin: 5px 0;
+  container-type: size;
+  margin: 3px 0 5px;
   overflow: hidden;
   border-radius: 9px;
-  background: radial-gradient(ellipse at center, #29475d, #142536);
-  perspective: 230px;
+  background: #edf1ec;
   opacity: 0.55;
 }
 .attitude-stage.has-signal { opacity: 1; }
-.attitude-grid {
+.attitude-horizon {
   position: absolute;
-  inset: -35% -25%;
-  transform: translateY(27%) rotateX(54deg);
-  background-image:
-    linear-gradient(#9ac8eb35 1px, transparent 1px),
-    linear-gradient(90deg, #9ac8eb35 1px, transparent 1px);
-  background-size: 13px 13px;
-  background-position: center;
-  mask-image: radial-gradient(ellipse, black 20%, transparent 65%);
-}
-.attitude-camera {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  transform: rotateX(32deg);
-  transform-style: preserve-3d;
-}
-.aircraft {
-  position: relative;
-  width: min(66%, 92px);
-  height: 83%;
-  transform-style: preserve-3d;
+  top: 50%;
+  left: 50%;
+  width: 250cqmax;
+  aspect-ratio: 1;
+  background: linear-gradient(
+    #88c7ef 0 calc(50% - 1px),
+    #fff calc(50% - 1px) calc(50% + 1px),
+    #d9b06a calc(50% + 1px)
+  );
   transition: transform 220ms ease-out;
 }
-.aircraft > div { position: absolute; }
-.aircraft-wings {
-  inset: 33% 1% 24%;
-  background: linear-gradient(180deg, #a9ecff 18%, #58aee0 77%, #367cae);
-  clip-path: polygon(50% 0, 99% 63%, 100% 100%, 50% 71%, 0 100%, 1% 63%);
-}
-.aircraft-tail {
-  inset: 72% 25% 7%;
-  background: #6dbde8;
-  clip-path: polygon(50% 0, 98% 71%, 100% 100%, 50% 74%, 0 100%, 2% 71%);
-}
-.aircraft-body {
-  inset: 0 41% 2%;
-  border-radius: 48% 48% 35% 35% / 28% 28% 57% 57%;
-  background: linear-gradient(90deg, #76adc8, #f3fcff 47%, #c6e9f6 68%, #77b3cb);
-  transform: translateZ(2px);
-}
-.aircraft-canopy {
-  inset: 19% 44% 53%;
-  border-radius: 45% 45% 35% 35%;
-  background: linear-gradient(165deg, #12314b, #387aa8 75%, #7ecceb);
-  transform: translateZ(3px);
-}
-.aircraft-fin {
-  inset: 69% calc(50% - 7px) 5%;
-  transform: rotateY(-90deg);
-  clip-path: polygon(50% 0, 100% 68%, 90% 100%, 50% 100%);
-  background: #9ad9f5;
+.aircraft-marker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #242424;
+  font-size: 34px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 1px 0 #fff;
 }
 .attitude-readings {
   display: grid;
@@ -154,6 +203,7 @@ function formatAngle(angle: number | null): string {
   white-space: nowrap;
 }
 @media (prefers-reduced-motion: reduce) {
-  .aircraft { transition: none; }
+  .attitude-horizon,
+  .yaw-slider { transition: none; }
 }
 </style>
