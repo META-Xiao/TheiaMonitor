@@ -200,7 +200,9 @@ const {
 
 // telemetry-zone add/remove — shownIds controls display only, independent of slot.enabled
 const overviewIds = computed(() => overviewCards.value.map(card => card.id).join(','));
-const shownIds = ref(overviewCards.value.map(card => card.id));
+const shownIds = ref(overviewCards.value
+  .filter(card => !['speedl', 'speedr'].includes(card.label.trim().toLowerCase()))
+  .map(card => card.id));
 
 // keep shownIds in sync when slots are deleted
 watch(overviewIds, ids => {
