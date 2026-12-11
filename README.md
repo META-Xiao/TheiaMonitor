@@ -24,6 +24,8 @@ USB-CDC、UART 和 Wi‑Fi TCP 共用一套二进制帧。MCU 发来的图像、
 
 固件接入请看[遥测协议与联调样例](docs/telemetry_protocol.md)，其中列出了字段顺序、校验和、Codec 7 线条叠加层和完整的十六进制帧。
 
+手机和电脑共用的遥控命令、停车规则和联调样例见[车辆遥控协议草案](docs/vehicle_remote_control_protocol.md)。
+
 ## 项目结构
 
 ```

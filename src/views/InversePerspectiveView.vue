@@ -1,6 +1,6 @@
 <template>
   <main class="vision-page">
-    <header class="vision-header"><p>Perspective image workspace</p><h1>Vision</h1></header>
+    <PageHeading subtitle="Perspective image workspace" title="Vision" />
     <section class="workbench">
       <article class="stream-card">
         <header class="stream-toolbar">
@@ -42,6 +42,7 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import { visionRecordingKey } from '../composables/useVisionRecording';
+import PageHeading from '../components/PageHeading.vue';
 import VisionPane from '../components/VisionPane.vue';
 import type { ProcessedImageData } from '../serial/image-processor';
 import { fittedPerspectiveView, type HomographyMatrix } from '../utils/inversePerspective';
@@ -135,9 +136,6 @@ onBeforeUnmount(() => cancelAnimationFrame(renderFrameId));
 
 <style scoped>
 .vision-page { display: flex; flex-direction: column; gap: 18px; height: calc(100vh - 58px); padding: 0 28px 72px; color: var(--text); }
-.vision-header { flex-shrink: 0; }
-.vision-header p { margin: 0 0 8px; color: var(--text-muted); font-size: 14px; font-weight: 800; }
-.vision-header h1 { margin: 0; font-size: clamp(32px, 4vw, 48px); line-height: 1.04; letter-spacing: -.045em; }
 .workbench { flex: 1; min-height: 420px; display: grid; grid-template-columns: minmax(0, 1fr) clamp(200px, 18vw, 280px); gap: 18px; }
 .stream-card, .resource-card { min-width: 0; overflow: hidden; border: 1px solid var(--card-border); border-radius: 26px; background: var(--card-bg); box-shadow: var(--card-shadow); backdrop-filter: blur(22px); }
 .stream-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); padding: 8px; grid-template-rows: auto minmax(0, 1fr); }

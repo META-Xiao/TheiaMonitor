@@ -55,7 +55,7 @@ export function evaluateResourceExpression(
       expect('[');
       const index = readExpression(1);
       expect(']');
-      if (!Number.isInteger(index) || index < 0 || index >= res.length) {
+      if (!Number.isInteger(index) || index < 0 || !Number.isFinite(res[index])) {
         throw new Error('Missing resource field');
       }
       return res[index];

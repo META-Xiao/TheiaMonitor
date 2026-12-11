@@ -1,5 +1,5 @@
 <template>
-  <div class="page" @click="closePopups">
+  <div class="page" :class="{ 'remote-page-active': activeTab === REMOTE_TAB }" @click="closePopups">
     <nav class="nav">
       <b class="logo" @click="cliOpen = !cliOpen" title="Toggle CLI (Ctrl+J)"><img src="/img/Simple_logo.svg" class="logo-img" alt="logo" /></b>
       <div class="tabs">
@@ -88,8 +88,17 @@
     </main>
 
     <InversePerspectiveView v-show="activeTab === 1" :frame="latestImage" :fps="imageFps" />
-    <SettingsView ref="settingsView" v-show="activeTab === 3" />
-    <HexView v-show="activeTab === 2" />
+    <RemoteControlView
+      v-if="activeTab === REMOTE_TAB"
+      ref="remoteControlRef"
+      :fps="imageFps"
+      :image-size="imageSize"
+      :has-signal="!!latestImage"
+      :telemetry-status="remoteVideoStatus"
+      :keyboard-enabled="!cliOpen"
+    />
+    <HexView v-show="activeTab === HEX_TAB" />
+    <SettingsView ref="settingsView" v-show="activeTab === SETTINGS_TAB" />
 
     <!-- 移动端底部导航 -->
     <nav class="bottom-nav">
@@ -99,11 +108,12 @@
           v-for="(tab, i) in tabs"
           :key="tab"
           :class="{ on: activeTab === i }"
+          :aria-label="tab"
           @click="onBottomTab(i)"
-          @mouseenter="i === 3 ? onSettingsHover() : undefined"
+          @mouseenter="i === SETTINGS_TAB ? onSettingsHover() : undefined"
         >
           <span class="tab-icon"><Icon :icon="tabIcons[i]" /></span>
-          <span class="tab-label">{{ tab }}</span>
+          <span class="tab-label">{{ i === REMOTE_TAB ? "Remote" : tab }}</span>
         </button>
       </div>
       <AvatarMenu
@@ -130,6 +140,7 @@ import { computed, onMounted, onUnmounted, provide, ref, shallowRef, watch } fro
 import { Icon } from "@iconify/vue";
 import SettingsView from "./SettingsView.vue";
 import HexView from "./HexView.vue";
+import RemoteControlView from "./RemoteControlView.vue";
 import InversePerspectiveView from "./InversePerspectiveView.vue";
 import { ipmMatrix } from "../stores/vision";
 import { renderVisionFrame } from "../utils/visionFrame";
@@ -189,7 +200,9 @@ const {
 
 // telemetry-zone add/remove — shownIds controls display only, independent of slot.enabled
 const overviewIds = computed(() => overviewCards.value.map(card => card.id).join(','));
-const shownIds = ref(overviewCards.value.map(card => card.id));
+const shownIds = ref(overviewCards.value
+  .filter(card => !['speedl', 'speedr'].includes(card.label.trim().toLowerCase()))
+  .map(card => card.id));
 
 // keep shownIds in sync when slots are deleted
 watch(overviewIds, ids => {
@@ -227,10 +240,13 @@ function openTzPicker() {
   }
 }
 
-const tabs = ["Overview", "Vision", "Hex", "Settings"];
-const tabIcons = ["lucide:layout-dashboard", "lucide:scan-line", "lucide:file-code", "lucide:settings"];
+const REMOTE_TAB = 2;
+const HEX_TAB = 3;
+const SETTINGS_TAB = 4;
+const tabs = ["Overview", "Vision", "Remote Control", "Hex", "Settings"];
+const tabIcons = ["lucide:layout-dashboard", "lucide:scan-line", "lucide:gamepad-2", "lucide:file-code", "lucide:settings"];
 const requestedTab = new URLSearchParams(window.location.search).get('tab');
-const activeTab = ref(requestedTab === 'vision' ? 1 : 0);
+const activeTab = ref(requestedTab === 'remote' ? REMOTE_TAB : requestedTab === 'vision' ? 1 : 0);
 const settingsView = ref<InstanceType<typeof SettingsView>>();
 
 const cliOpen = ref(false);
@@ -245,6 +261,12 @@ const connectionStatus = computed<'offline' | 'live' | 'replay'>(() => {
   if (isReplayActive.value) return 'replay';
   if (conn.connected) return 'live';
   return 'offline';
+});
+
+const tcpDeviceConnected = ref(serialManager.isVehicleWritable());
+const remoteVideoStatus = computed(() => {
+  if (connectionStatus.value === 'live' && conn.transport === 'tcp' && !tcpDeviceConnected.value) return 'waiting';
+  return connectionStatus.value;
 });
 
 const now = ref(Date.now());
@@ -315,12 +337,12 @@ async function disconnectActive() {
 }
 
 const onSettingsHover = () => {
-  activeTab.value = 3;
+  activeTab.value = SETTINGS_TAB;
   settingsView.value?.openSheet();
 };
 const onBottomTab = (i: number) => {
-  if (i === 3 && window.innerWidth <= 640) {
-    activeTab.value = 3;
+  if (i === SETTINGS_TAB && window.innerWidth <= 640) {
+    activeTab.value = SETTINGS_TAB;
     settingsView.value?.openSheet();
   } else {
     activeTab.value = i;
@@ -328,15 +350,21 @@ const onBottomTab = (i: number) => {
 };
 
 const visionPaneRef = ref<InstanceType<typeof VisionPane>>();
+const remoteControlRef = ref<InstanceType<typeof RemoteControlView>>();
+const visibleVisionPane = computed(() => {
+  if (activeTab.value === REMOTE_TAB) return remoteControlRef.value?.visionPane;
+  if (activeTab.value === 0) return visionPaneRef.value;
+  return undefined;
+});
 const latestImage = shallowRef<ProcessedImageData | null>(imageManager.getCurrentImage());
 const imageSize = computed(() => ({ w: latestImage.value?.width ?? 0, h: latestImage.value?.height ?? 0 }));
 let unsubImage: (() => void) | null = null;
 
 // 热更新会替换子组件画布，绘制时读取当前引用；恢复播放立即显示最新帧。
-watch([latestImage, ipmMatrix, () => visionPaneRef.value?.canvas, () => visionPaneRef.value?.isPaused], () => {
+watch([latestImage, ipmMatrix, () => visibleVisionPane.value?.canvas, () => visibleVisionPane.value?.isPaused], () => {
   const frame = latestImage.value;
-  const canvas = visionPaneRef.value?.canvas;
-  if (!frame || !canvas || visionPaneRef.value?.isPaused) return;
+  const canvas = visibleVisionPane.value?.canvas;
+  if (!frame || !canvas || visibleVisionPane.value?.isPaused) return;
   const context = canvas.getContext('2d');
   if (!context) return;
   const { width, height } = frame;
@@ -379,6 +407,8 @@ onMounted(() => {
   unsubReplayFrames = serialManager.on((event) => {
     if (event.type === 'FRAME') {
       binOutputRef.value?.pushFrame(event.frame);
+    } else if (event.type === 'PEER_CHANGED' || event.type === 'CONNECTED' || event.type === 'DISCONNECTED') {
+      tcpDeviceConnected.value = serialManager.isVehicleWritable();
     }
   });
 });
@@ -416,6 +446,10 @@ onUnmounted(() => {
   font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
   background: var(--bg);
 }
+@media (orientation: landscape) {
+  .page.remote-page-active { display: flex; flex-direction: column; height: 100dvh; }
+  .remote-page-active > .nav, .remote-page-active > .connection-error { flex-shrink: 0; }
+}
 /* ── 顶部导航过渡 ── */
 .nav {
   height: 58px;
@@ -448,7 +482,8 @@ onUnmounted(() => {
 .tabs button {
   border: 0;
   border-radius: 999px;
-  padding: 10px 22px;
+  padding: 10px clamp(11px, 2vw, 22px);
+  white-space: nowrap;
   background: transparent;
   color: var(--text-muted);
   font-weight: 800;
@@ -784,8 +819,12 @@ h1 {
   /* 底部 nav 滑入 */
   .bottom-nav {
     display: flex;
+    gap: 6px;
+    padding-inline: 10px;
     transform: translateY(0);
   }
+  .bottom-tabs { gap: 0; min-width: 0; }
+  .bottom-tabs button { flex: 1; min-width: 0; padding-inline: 2px; }
 
   /* 页面内容留出底部空间 */
   .page {

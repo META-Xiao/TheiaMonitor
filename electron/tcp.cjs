@@ -38,7 +38,9 @@ function createTcpListener(emit) {
       });
       socket.on('error', () => { /* The close handler releases the peer. */ });
       socket.on('close', () => {
-        if (state.peer === socket) state.peer = null;
+        if (state.peer !== socket) return;
+        state.peer = null;
+        if (active === state) emit('client-disconnected');
       });
     });
     state.server = server;
