@@ -76,7 +76,7 @@ export class SerialPortManager {
   private port: SerialPort | null = null;
   private isOpen = false;
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  private readingAbortController: AbortController | null = null;
+  private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
 
   /**
    * 检查浏览器是否支持 WebSerial API
@@ -132,22 +132,22 @@ export class SerialPortManager {
    * 关闭串口
    */
   async close(): Promise<void> {
-    if (this.readingAbortController) {
-      this.readingAbortController.abort();
-    }
-
-    if (this.reader) {
-      const reader = this.reader;
-      this.reader = null;
+    if (!this.port || !this.isOpen) return;
+    this.isOpen = false;
+    const reader = this.reader;
+    this.reader = null;
+    if (reader) {
       try { await reader.cancel(); }
+      catch { /* A disconnected device can already have errored the stream. */ }
       finally { reader.releaseLock(); }
     }
-
-    if (this.port && this.isOpen) {
-      await this.port.close();
-      this.isOpen = false;
-      console.log('Serial port closed');
+    const writer = this.writer;
+    if (writer) {
+      try { await writer.abort(); }
+      catch { /* The write may have failed before close. */ }
     }
+    await this.port.close();
+    console.log('Serial port closed');
   }
 
   /**
@@ -170,8 +170,6 @@ export class SerialPortManager {
    */
   async *readBytes(): AsyncGenerator<Uint8Array, void, unknown> {
     const reader = await this.getReader();
-    this.readingAbortController = new AbortController();
-
     try {
       while (true) {
         const { done, value } = await reader.read();
@@ -179,7 +177,10 @@ export class SerialPortManager {
         yield value;
       }
     } finally {
-      this.readingAbortController = null;
+      if (this.reader === reader) {
+        this.reader = null;
+        reader.releaseLock();
+      }
     }
   }
 
@@ -193,8 +194,12 @@ export class SerialPortManager {
 
     try {
       const writer = this.port.writable.getWriter();
+      this.writer = writer;
       try { await writer.write(data); }
-      finally { writer.releaseLock(); }
+      finally {
+        this.writer = null;
+        writer.releaseLock();
+      }
     } catch (error) {
       throw new Error(`Failed to write to serial port: ${error}`);
     }
@@ -222,7 +227,7 @@ export class SerialPortManager {
  */
 export class TcpPortManager {
   private browserPort = new BrowserTcpPort();
-  private streamResetCallback: (() => void) | null = null;
+  private streamResetCallback: ((connected: boolean) => void) | null = null;
   private unlisten: (() => void) | null = null;
   private isOpen = false;
   private readCallbacks: Array<(data: Uint8Array) => void> = [];
@@ -234,7 +239,9 @@ export class TcpPortManager {
     if (!desktop) return this.browserPort.connect(ip, port);
     if (this.unlisten) throw new Error('A WiFi listener is already active.');
     const unlisten = desktop.onTcpEvent((type, data) => {
-      if (type === 'client-connected') this.streamResetCallback?.();
+      if (type === 'client-connected' || type === 'client-disconnected') {
+        this.streamResetCallback?.(type === 'client-connected');
+      }
       else if (type === 'data' && data) {
         for (const cb of this.readCallbacks) {
           try { cb(data); } catch (e) { console.error(e); }
@@ -281,6 +288,6 @@ export class TcpPortManager {
 
   onData(cb: (data: Uint8Array) => void): void { this.readCallbacks.push(cb); this.browserPort.onData(cb); }
   onDisconnect(cb: () => void): void { this.disconnectedCallback = cb; this.browserPort.onDisconnect(cb); }
-  onStreamReset(cb: () => void): void { this.streamResetCallback = cb; this.browserPort.onStreamReset(cb); }
+  onStreamReset(cb: (connected: boolean) => void): void { this.streamResetCallback = cb; this.browserPort.onStreamReset(cb); }
   getIsOpen(): boolean { return getDesktopBridge() ? this.isOpen : this.browserPort.getIsOpen(); }
 }

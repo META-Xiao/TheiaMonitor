@@ -5,11 +5,24 @@ import { TelemetrySerialManager } from '../serial/manager';
 import { ResourceManager } from '../serial/resource-manager';
 import { LogProcessManager } from '../serial/log-manager';
 import { ImageProcessManager } from '../serial/image-manager';
+import { LEGACY_ATTITUDE_RESOURCE_LENGTH, VEHICLE_RESOURCE_LENGTH } from '../serial/protocol';
 import { startFrontendMock } from '../serial/__tests__/frontend-mock';
 
 const HISTORY = 12;
 const ATTITUDE_AXES = ['yaw', 'pitch', 'roll'] as const;
 export type AttitudeAngles = Record<typeof ATTITUDE_AXES[number], number | null>;
+const hasYawResourceLayout = computed(() => {
+  const types = resourceSlots.slice(0, 5).map(slot => slot.type).join(',');
+  const angleLabel = resourceSlots[4]?.label.trim().toLowerCase();
+  return types === 'u8,u16,u16,i16,i16' && (angleLabel === 'yaw' || angleLabel === 'servo');
+});
+// The 13-byte attitude and wheel-speed payloads have the same wire length.
+const hasVehicleResourceLayout = computed(() => {
+  const types = resourceSlots.map(slot => slot.type).join(',');
+  return hasYawResourceLayout.value && types === 'u8,u16,u16,i16,i16,i16,i16' &&
+    resourceSlots[5].label.trim().toLowerCase() === 'speedl' &&
+    resourceSlots[6].label.trim().toLowerCase() === 'speedr';
+});
 
 export const serialManager = new TelemetrySerialManager();
 
@@ -21,7 +34,21 @@ export async function connectTcp(ip: string, port: number) {
 const resourceManager = new ResourceManager();
 const logManager = new LogProcessManager(serialManager);
 const imageManager = new ImageProcessManager(serialManager);
+const wheelSpeeds = ref<{ left: number[]; right: number[] }>({ left: [], right: [] });
+const axleSpeedPoints = computed(() => {
+  const { left, right } = wheelSpeeds.value;
+  return left.map((speed, index) => (speed + right[index]) / 2);
+});
+const yawDeg = ref<number | null>(null);
+let hasWheelResourceFrame = false;
 resourceManager.attach(serialManager);
+
+function recordWheelSpeeds(left: number, right: number) {
+  wheelSpeeds.value = {
+    left: [...wheelSpeeds.value.left.slice(1 - HISTORY), left],
+    right: [...wheelSpeeds.value.right.slice(1 - HISTORY), right],
+  };
+}
 
 serialManager.on((event) => {
   if (event.type === 'CONNECTED') {
@@ -35,6 +62,19 @@ serialManager.on((event) => {
     conn.portLabel = '';
     conn.connectedAt = null;
     conn.transport = 'serial';
+    wheelSpeeds.value = { left: [], right: [] };
+    yawDeg.value = null;
+    hasWheelResourceFrame = false;
+    resourceManager.clear();
+    imageManager.clear();
+    imageFps.value = 0;
+    current.value = null;
+    slotPoints.value = [];
+    romPoints.value = [];
+    networkPoints.value = [];
+    networkRxKbps.value = null;
+    _rxBytes = 0;
+    _rxLastTs = 0;
   }
 });
 
@@ -82,6 +122,20 @@ serialManager.on((event) => {
     trackRxBytes(f.length + 4);
     current.value = resourceManager.getCurrentData();
     const d = current.value;
+    const combined = f.resData.byteLength === VEHICLE_RESOURCE_LENGTH;
+    const vehicleData = combined ? new DataView(f.resData.buffer, f.resData.byteOffset, f.resData.byteLength) : null;
+    const rawYaw = vehicleData ? vehicleData.getInt16(7) : hasYawResourceLayout.value ? d?.res[4] : undefined;
+    if (rawYaw !== undefined) {
+      const yaw = (rawYaw % 3600) / 10;
+      yawDeg.value = yaw > 180 ? yaw - 360 : yaw < -180 ? yaw + 360 : yaw;
+    } else {
+      yawDeg.value = null;
+    }
+    const legacyWheels = hasVehicleResourceLayout.value && f.resData.byteLength === LEGACY_ATTITUDE_RESOURCE_LENGTH;
+    if (vehicleData) recordWheelSpeeds(vehicleData.getInt16(9) / 1000, vehicleData.getInt16(11) / 1000);
+    else if (legacyWheels && d) recordWheelSpeeds(d.res[5] / 1000, d.res[6] / 1000);
+    else if (hasWheelResourceFrame) wheelSpeeds.value = { left: [], right: [] };
+    hasWheelResourceFrame = combined || legacyWheels;
     if (d) {
       const pts = [...slotPoints.value];
       d.values.forEach((v, i) => pushPoint(pts, i, v));
@@ -99,10 +153,20 @@ imageManager.on((event) => {
 logManager.on((event) => {
   if (event.type !== 'LOG_RECEIVED') return;
   mcuLogs.value = [...mcuLogs.value, event.entry.text];
+  // Older firmware reports measured wheel speeds through the log instead.
+  if (hasWheelResourceFrame) return;
+  const samples = event.entry.text.matchAll(/^Speed L=(-?\d+\.\d+) R=(-?\d+\.\d+) m\/s\r?$/gm);
+  for (const [, left, right] of samples) {
+    const leftSpeed = Number(left);
+    const rightSpeed = Number(right);
+    if (!Number.isFinite(leftSpeed) || !Number.isFinite(rightSpeed)) continue;
+    recordWheelSpeeds(leftSpeed, rightSpeed);
+  }
 });
 serialManager.on((event) => {
   if (event.type === 'FRAME' && event.frame.type === 'CLI') {
     const f = event.frame;
+    if (f.text.startsWith('rc ')) return;
     cliOutput.value += f.text;
     cliRunning.value = (f.flags & 0x01) === 0; // CONT=0x00 → running, END=0x01 → done
   }
@@ -111,9 +175,15 @@ serialManager.on((event) => {
 export function useTelemetry() {
   const hasSignal = computed(() => current.value !== null);
 
+  function readSlot(slotIdx: number): number | null {
+    const data = current.value;
+    if (!data || slotIdx >= data.res.length) return null;
+    const value = data.values[slotIdx];
+    return Number.isFinite(value) ? value : null;
+  }
+
   // 按 slot id 取当前值
-  const slotValue = (slotIdx: number) =>
-    computed(() => hasSignal.value ? (current.value!.values[slotIdx] ?? null) : null);
+  const slotValue = (slotIdx: number) => computed(() => readSlot(slotIdx));
 
   // 兼容旧仪表盘：按默认槽顺序取值
   const cpuVal    = slotValue(0);
@@ -147,10 +217,9 @@ export function useTelemetry() {
     const NS = 'No Signal';
     type Card = { id: string; label: string; value: string; color: string; points: number[]; max: number; isServo: boolean; angle: number | null; attitude?: AttitudeAngles; chartType: 'line' | 'delta' };
     const cards: Card[] = resourceSlots.map(slot => {
-      const raw = current.value?.values[slot.id] ?? null;
-      const valid = raw !== null && Number.isFinite(raw);
-      const display = valid
-        ? `${Number.isInteger(raw) ? raw : (raw as number).toFixed(2)}${slot.unit ? ' ' + slot.unit : ''}`
+      const raw = readSlot(slot.id);
+      const display = raw !== null
+        ? `${Number.isInteger(raw) ? raw : raw.toFixed(2)}${slot.unit ? ' ' + slot.unit : ''}`
         : NS;
       return {
         id: `slot_${slot.id}`,
@@ -160,7 +229,7 @@ export function useTelemetry() {
         points: slotPoints.value[slot.id] ?? [],
         max: 100,
         isServo: slot.label.toLowerCase().includes('servo'),
-        angle: valid ? raw : null,
+        angle: raw,
         chartType: slot.chart === 'delta' ? 'delta' : 'line' as 'line' | 'delta',
       };
     });
@@ -209,7 +278,7 @@ export function useTelemetry() {
 
   return {
     serialManager, resourceManager, imageManager,
-    current, mcuLogs, cliOutput, cliRunning, imageFps,
+    current, mcuLogs, cliOutput, cliRunning, imageFps, wheelSpeeds, axleSpeedPoints, yawDeg,
     slotPoints, networkPoints, networkRxKbps, networkRxLabel,
     resourceSlots, overviewCards,
     hasSignal, cpuVal, ramVal, romVal, speedMs,
