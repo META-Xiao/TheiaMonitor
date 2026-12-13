@@ -1,11 +1,11 @@
 import { ref, shallowRef } from 'vue';
 import type { HomographyMatrix } from '../utils/inversePerspective';
 
-// Trace-Vector visiontest/img/ipm/out/2/calibration.json，原图 -> MCU IPM坐标。
+// Trace-Vector visiontest/img/ipm/out/2/calibration.json: image pixels -> IPM pixels (188 x 120).
 export const DEFAULT_IPM_MATRIX: HomographyMatrix = [
-  [2.720928518776746, 3.2917630468134007, -186.28544392101963],
-  [-0.05581284033162609, 7.376092034599543, -163.26889439276314],
-  [0.0004695697592351547, 0.045766626879301754, 1.0]
+  [1.3335682459941445, 2.3339683111232183, -29.19069334937322],
+  [0.021937244926226014, 4.112063134898632, -16.353706049321843],
+  [0.00018434659601870745, 0.024996949862553162, 1.0]
 ];
 export const ipmMatrix = shallowRef<HomographyMatrix>(DEFAULT_IPM_MATRIX);
 export const ipmEnabled = ref(true);

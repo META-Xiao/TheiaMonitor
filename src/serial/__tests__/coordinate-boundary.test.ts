@@ -92,13 +92,12 @@ describe('Codec 7 RAW + Line Overlay', () => {
       expect(() => processor.process(frame(data))).toThrow();
     });
 
-  it('defaults to the MCU calibration and a tightly fitted image footprint', () => {
+  it('defaults to the Trace-Vector calibration and a tightly fitted image footprint', () => {
     expect(ipmEnabled.value).toBe(true);
     const view = fittedPerspectiveView(DEFAULT_IPM_MATRIX, 188, 120)!;
     expect(view.width).toBeLessThan(450);
     expect(view.height).toBeLessThan(250);
-    expect(view.offsetX).toBeGreaterThan(0);
-    expect(view.offsetY).toBeGreaterThan(0);
+    expect([view.offsetX, view.offsetY]).toEqual([30, 17]);
   });
 
   it('rejects singular matrices, a horizon inside the image and oversized output', () => {
