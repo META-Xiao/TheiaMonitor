@@ -70,6 +70,43 @@ describe('Codec 7 RAW + Line Overlay', () => {
     expect(pixel(renderVisionFrame(result, changed), 2, 1)).toEqual([60, 60, 60, 255]);
   });
 
+  describe('zebra box', () => {
+    // Matches the MCU wire order: top-left, top-right, bottom-right, bottom-left, top-left.
+    const corners = [0, 0, 0, 0, 0, 3, 0, 0, 0, 3, 0, 2, 0, 0, 0, 2];
+    const closed = [5, ...corners, ...corners.slice(0, 4)];
+    const yellow = [248, 252, 0, 255];
+    const gray = [60, 60, 60, 255];
+
+    it('connects the yellow corners on all four sides without filling the box', () => {
+      const zebra = processor.process(frame([1, 0, 0xff, 0xe0, ...closed]));
+      const result = renderVisionFrame(zebra, matrix);
+      for (const [x, y] of [[1, 0], [3, 1], [2, 2], [0, 1]]) expect(pixel(result, x, y)).toEqual(yellow);
+      expect(pixel(result, 1, 1)).toEqual(gray);
+      expect(renderVisionFrame(zebra, matrix, undefined, true, false)).toEqual(zebra.pixelData);
+    });
+
+    it('connects the projected corners in the IPM view', () => {
+      const zebra = processor.process(frame([1, 0, 0xff, 0xe0, ...closed]));
+      const view = { width: 8, height: 5, offsetX: 1, offsetY: 1,
+        matrix: [[1, 1, 1], [0, 1, 1], [0, 0, 1]] as HomographyMatrix };
+      const result = renderVisionFrame(zebra, matrix, view, false);
+      for (const [x, y] of [[2, 1], [5, 2], [4, 3], [2, 2]]) expect(pixel(result, x, y, 8)).toEqual(yellow);
+      expect(pixel(result, 3, 2, 8)).toEqual(gray);
+    });
+
+    it.each([
+      { name: 'red edge', space: 0, color: [0xf8, 0], points: closed, expected: [248, 0, 0, 255] },
+      { name: 'blue edge', space: 0, color: [0, 0x1f], points: closed, expected: [0, 0, 248, 255] },
+      { name: 'green centerline', space: 1, color: [7, 0xe0], points: closed, expected: [0, 252, 0, 255] },
+      { name: 'open yellow group', space: 0, color: [0xff, 0xe0], points: [4, ...corners], expected: yellow },
+    ])('leaves a $name as individual dots', ({ space, color, points, expected }) => {
+      const dots = processor.process(frame([1, space, ...color, ...points]));
+      const result = renderVisionFrame(dots, [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+      expect(pixel(result, 0, 0)).toEqual(expected);
+      expect(pixel(result, 1, 0)).toEqual(gray);
+    });
+  });
+
   it('can hide Codec 7 boundaries without changing the base image', () => {
     const result = processor.process(frame());
     const pixels = renderVisionFrame(result, matrix, undefined, true, false);
