@@ -106,7 +106,7 @@
       v-if="isReplayActive"
       class="page-replay-controls"
       :class="{ 'is-hidden': replayControlsHidden }"
-      @pointerenter="showReplayControls()"
+      @pointerenter="onReplayControlsPointerEnter"
     >
       <button
         ref="replayRevealTrigger"
@@ -323,6 +323,10 @@ function hideReplayControls(event: MouseEvent) {
   if (event.detail === 0) {
     void nextTick(() => replayRevealTrigger.value?.focus({ preventScroll: true }));
   }
+}
+
+function onReplayControlsPointerEnter(event: PointerEvent) {
+  if (event.pointerType !== 'touch' && replayControlsHidden.value) showReplayControls();
 }
 
 function showReplayControls(focusControls = false) {
@@ -583,6 +587,7 @@ onUnmounted(() => {
 
 .page {
   --page-bottom-space: 36px;
+  --bottom-nav-height: 64px;
   height: 100vh;
   overflow-y: auto;
   overflow-x: hidden;
@@ -652,7 +657,7 @@ onUnmounted(() => {
   left: 0;
   right: 0;
   z-index: 200;
-  height: 64px;
+  height: var(--bottom-nav-height);
   padding: 0 20px;
   align-items: center;
   background: var(--card-bg);
@@ -713,7 +718,7 @@ onUnmounted(() => {
   left: 50%;
   bottom: 0;
   width: min(570px, calc(100vw - 32px));
-  height: 12px;
+  height: 32px;
   transform: translateX(-50%);
   pointer-events: none;
 }
@@ -732,7 +737,7 @@ onUnmounted(() => {
 }
 .replay-reveal-trigger span {
   width: 40px;
-  height: 3px;
+  height: 5px;
   border-radius: 999px;
   background: var(--text-muted);
   opacity: 0;
@@ -763,6 +768,7 @@ onUnmounted(() => {
   pointer-events: auto;
 }
 @media (hover: none), (pointer: coarse) {
+  .page-replay-controls { height: 44px; }
   .page-replay-controls:not(.is-hidden) .page-replay-panel {
     transform: translateY(0);
     opacity: 1;
@@ -770,6 +776,9 @@ onUnmounted(() => {
     pointer-events: auto;
   }
   .page-replay-controls.is-hidden .replay-reveal-trigger span { opacity: 0.65; }
+}
+@media (max-width: 640px) and (hover: none), (max-width: 640px) and (pointer: coarse) {
+  .page-replay-controls.is-hidden { bottom: var(--bottom-nav-height); }
 }
 .hello {
   margin: 0 0 8px;
@@ -1039,7 +1048,7 @@ h1 {
 
   /* 页面内容留出底部空间 */
   .page {
-    padding-bottom: 64px;
+    padding-bottom: var(--bottom-nav-height);
   }
   .main {
     padding: 16px 14px var(--page-bottom-space, 12px);
