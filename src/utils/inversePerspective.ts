@@ -10,6 +10,10 @@ export type PerspectiveQuad = [
   PerspectivePoint,
 ];
 
+export type PerspectiveViewScale = 0 | 1 | 2 | 3 | 4 | 5 | 'infinite';
+
+import type { IpmSourceRegion, NearLateralCorrection } from './ipmMcuProtocol';
+
 export type HomographyMatrix = [
   [number, number, number],
   [number, number, number],
@@ -107,11 +111,23 @@ export function warpPerspectiveWithHomography(
   outputWidth: number,
   outputHeight: number,
   bilinear = true,
+  destination?: Uint8ClampedArray,
+  nearCorrection?: NearLateralCorrection,
+  sourceRegion?: IpmSourceRegion,
+  centerOffsetX = 0,
 ): Uint8ClampedArray {
   const safeWidth = Math.max(2, Math.round(outputWidth));
   const safeHeight = Math.max(2, Math.round(outputHeight));
   const outputToImage = invertMatrix3(imageToOutput);
-  if (!outputToImage) return new Uint8ClampedArray(safeWidth * safeHeight * 4);
+  if (!outputToImage) {
+    const output = destination?.length === safeWidth * safeHeight * 4
+      ? destination : new Uint8ClampedArray(safeWidth * safeHeight * 4);
+    output.fill(0);
+    return output;
+  }
+  if (nearCorrection?.enabled) {
+    return warpWithNearLateralCorrection(sourcePixels, sourceWidth, sourceHeight, outputToImage, safeWidth, safeHeight, bilinear, destination, nearCorrection, sourceRegion, centerOffsetX);
+  }
   return warpWithDestinationToSource(
     sourcePixels,
     sourceWidth,
@@ -120,18 +136,133 @@ export function warpPerspectiveWithHomography(
     safeWidth,
     safeHeight,
     bilinear,
+    destination,
+    sourceRegion,
   );
 }
 
-/** 与 Trace-Vector 测试一致：五倍视野，原窗口底部居中，裁掉相机顶行之外的空行。 */
+
+
+function lateralScale(sourceRow: number, correction: NearLateralCorrection): number {
+  const ratio = Math.max(0, Math.min(1,
+    (sourceRow - correction.sourceRowStartPx) /
+    (correction.sourceRowEndPx - correction.sourceRowStartPx),
+  ));
+  return correction.scaleStart + ratio * (correction.scaleEnd - correction.scaleStart);
+}
+
+function applyHomography(matrix: number[], x: number, y: number): { x: number; y: number } | null {
+  const denominator = matrix[6] * x + matrix[7] * y + matrix[8];
+  if (Math.abs(denominator) < 1e-10) return null;
+  const outputX = (matrix[0] * x + matrix[1] * y + matrix[2]) / denominator;
+  const outputY = (matrix[3] * x + matrix[4] * y + matrix[5]) / denominator;
+  return Number.isFinite(outputX) && Number.isFinite(outputY) ? { x: outputX, y: outputY } : null;
+}
+
+export function projectImagePointToOutput(
+  point: PerspectivePoint,
+  imageToOutput: HomographyMatrix,
+  correction?: NearLateralCorrection,
+  centerOffsetX = 0,
+): PerspectivePoint | null {
+  const projected = applyHomography(imageToOutput.flat(), point.x, point.y);
+  if (!projected) return null;
+  if (!correction?.enabled) return projected;
+  const center = correction.centerOutputXPx + centerOffsetX;
+  return { x: center + (projected.x - center) * lateralScale(point.y, correction), y: projected.y };
+}
+
+export function projectOutputPointToImage(
+  point: PerspectivePoint,
+  imageToOutput: HomographyMatrix,
+  correction?: NearLateralCorrection,
+  centerOffsetX = 0,
+): PerspectivePoint | null {
+  const inverse = invertMatrix3(imageToOutput);
+  if (!inverse) return null;
+  let baseX = point.x;
+  const center = correction?.enabled ? correction.centerOutputXPx + centerOffsetX : 0;
+  for (let iteration = 0; iteration < 3; iteration++) {
+    const source = applyHomography(inverse, baseX, point.y);
+    if (!source) return null;
+    if (!correction?.enabled) return source;
+    baseX = center + (point.x - center) / lateralScale(source.y, correction);
+  }
+  return applyHomography(inverse, baseX, point.y);
+}
+
+export function isIpmSourcePointValid(point: PerspectivePoint, sourceRegion?: IpmSourceRegion): boolean {
+  return !sourceRegion || isSourceCoordinateValid(point.x, point.y, sourceRegion);
+}
+
+function isSourceCoordinateValid(x: number, y: number, sourceRegion: IpmSourceRegion): boolean {
+  const [left, top, right, bottom] = sourceRegion.validRectPxXyxy;
+  if (y < sourceRegion.validTopPx || x < left || x >= right || y < top || y >= bottom) return false;
+  const excluded = sourceRegion.excludedRectPxXyxy;
+  return !excluded || x < excluded[0] || x >= excluded[2] || y < excluded[1] || y >= excluded[3];
+}
+
+function isSourcePixelValid(x: number, y: number, sourceRegion?: IpmSourceRegion, bilinear = false): boolean {
+  if (!sourceRegion) return true;
+  if (!bilinear) return isSourceCoordinateValid(Math.round(x), Math.round(y), sourceRegion);
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = Math.min(x0 + 1, Math.ceil(x));
+  const y1 = Math.min(y0 + 1, Math.ceil(y));
+  return isSourceCoordinateValid(x0, y0, sourceRegion)
+    && isSourceCoordinateValid(x1, y0, sourceRegion)
+    && isSourceCoordinateValid(x0, y1, sourceRegion)
+    && isSourceCoordinateValid(x1, y1, sourceRegion);
+}
+
+function warpWithNearLateralCorrection(
+  sourcePixels: Uint8ClampedArray,
+  sourceWidth: number,
+  sourceHeight: number,
+  outputToImage: number[],
+  outputWidth: number,
+  outputHeight: number,
+  bilinear: boolean,
+  destination: Uint8ClampedArray | undefined,
+  correction: NearLateralCorrection,
+  sourceRegion?: IpmSourceRegion,
+  centerOffsetX = 0,
+): Uint8ClampedArray {
+  const output = destination?.length === outputWidth * outputHeight * 4
+    ? destination : new Uint8ClampedArray(outputWidth * outputHeight * 4);
+  output.fill(0);
+  const center = correction.centerOutputXPx + centerOffsetX;
+  for (let y = 0; y < outputHeight; y++) {
+    for (let x = 0; x < outputWidth; x++) {
+      let baseX = x;
+      let source = applyHomography(outputToImage, baseX, y);
+      for (let iteration = 0; source && iteration < 3; iteration++) {
+        const scale = lateralScale(source.y, correction);
+        baseX = center + (x - center) / scale;
+        source = applyHomography(outputToImage, baseX, y);
+      }
+      if (!source || !isSourcePixelValid(source.x, source.y, sourceRegion, bilinear)) continue;
+      const outputIndex = (y * outputWidth + x) * 4;
+      if (bilinear) sampleBilinear(sourcePixels, sourceWidth, sourceHeight, source.x, source.y, output, outputIndex);
+      else sampleNearest(sourcePixels, sourceWidth, sourceHeight, source.x, source.y, output, outputIndex);
+    }
+  }
+  return output;
+}
+
+/** 原窗口底部居中扩展指定倍数，并裁掉相机顶行之外的空行。 */
 export function expandedPerspectiveView(
   matrix: HomographyMatrix,
   sourceWidth: number,
   sourceHeight: number,
   outputWidth: number,
   outputHeight: number,
+  fieldOfView: Exclude<PerspectiveViewScale, 'infinite'> = 5,
 ) {
-  const factor = Math.min(5, 4096 / outputWidth, 4096 / outputHeight);
+  if (fieldOfView === 0) {
+    return { width: outputWidth, height: outputHeight, matrix, offsetX: 0, offsetY: 0 };
+  }
+  const factor = Math.min(fieldOfView, 4096 / outputWidth, 4096 / outputHeight);
   const width = Math.round(outputWidth * factor);
   const fullHeight = Math.round(outputHeight * factor);
   const offsetX = (width - outputWidth) / 2;
@@ -157,7 +288,7 @@ export function expandedPerspectiveView(
       }
     }
   }
-  return { width, height: fullHeight - top, matrix: translated(top) };
+  return { width, height: fullHeight - top, matrix: translated(top), offsetX, offsetY: offsetY - top };
 }
 
 /** 自动裁掉画面外围空白，保持标定坐标不变；偏移仅用于显示。 */
@@ -210,8 +341,12 @@ function warpWithDestinationToSource(
   outputWidth: number,
   outputHeight: number,
   bilinear: boolean,
+  destination?: Uint8ClampedArray,
+  sourceRegion?: IpmSourceRegion,
 ): Uint8ClampedArray {
-  const output = new Uint8ClampedArray(outputWidth * outputHeight * 4);
+  const output = destination?.length === outputWidth * outputHeight * 4
+    ? destination : new Uint8ClampedArray(outputWidth * outputHeight * 4);
+  output.fill(0);
   const [h0, h1, h2, h3, h4, h5, h6, h7, h8] = homography;
   for (let y = 0; y < outputHeight; y++) {
     for (let x = 0; x < outputWidth; x++) {
@@ -219,6 +354,7 @@ function warpWithDestinationToSource(
       if (Math.abs(denominator) < 1e-10) continue;
       const sourceX = (h0 * x + h1 * y + h2) / denominator;
       const sourceY = (h3 * x + h4 * y + h5) / denominator;
+      if (!isSourcePixelValid(sourceX, sourceY, sourceRegion, bilinear)) continue;
       const outputIndex = (y * outputWidth + x) * 4;
 
       if (bilinear) {
