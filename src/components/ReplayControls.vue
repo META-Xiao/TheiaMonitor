@@ -1,5 +1,14 @@
 <template>
   <div ref="rootEl" class="replay-controls" @click.stop>
+    <button
+      class="replay-close"
+      type="button"
+      title="Hide replay controls"
+      aria-label="Hide replay controls"
+      @click="hideControls"
+    >
+      <span aria-hidden="true">×</span>
+    </button>
     <input
       class="replay-progress"
       type="range"
@@ -108,6 +117,7 @@ const emit = defineEmits<{
   seek: [index: number];
   'speed-change': [speed: number];
   'toggle-overlay': [enabled: boolean];
+  close: [event: MouseEvent];
 }>();
 
 const speedOptions = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
@@ -170,6 +180,11 @@ function onSpeedMenuKeydown(event: KeyboardEvent) {
   }
 }
 
+function hideControls(event: MouseEvent) {
+  closeSpeedMenu();
+  emit('close', event);
+}
+
 function onDocumentPointerDown(event: PointerEvent) {
   if (event.target instanceof Node && !rootEl.value?.contains(event.target)) closeSpeedMenu();
 }
@@ -180,7 +195,9 @@ onUnmounted(() => document.removeEventListener('pointerdown', onDocumentPointerD
 
 <style scoped>
 .replay-controls {
-  width: min(540px, calc(100vw - 32px));
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
   padding: 10px 14px 12px;
   border: 1px solid var(--card-border);
   border-bottom: 0;
@@ -190,9 +207,35 @@ onUnmounted(() => document.removeEventListener('pointerdown', onDocumentPointerD
   backdrop-filter: blur(18px) saturate(1.15);
   color: var(--text);
 }
+.replay-close {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+.replay-controls:hover .replay-close,
+.replay-controls:focus-within .replay-close {
+  opacity: 1;
+}
+.replay-close:hover { background: var(--surface); color: var(--text); }
+.replay-close:focus-visible { outline: 2px solid #20b8a6; outline-offset: 1px; }
 .replay-progress {
   display: block;
-  width: 100%;
+  width: calc(100% - 24px);
   height: 4px;
   margin: 0 0 9px;
   accent-color: #20b8a6;
@@ -343,8 +386,10 @@ onUnmounted(() => document.removeEventListener('pointerdown', onDocumentPointerD
   color: white;
 }
 .replay-buttons .replay-main-button:hover { background: #26c9b5; color: white; }
+@media (hover: none), (pointer: coarse) {
+  .replay-close { opacity: 1; }
+}
 @media (max-width: 640px) {
-  .replay-controls { width: min(100%, calc(100vw - 20px)); }
   .replay-toolbar { grid-template-columns: 1fr auto; }
   .replay-count { display: none; }
   .replay-options { grid-column: 1 / -1; justify-content: space-between; }

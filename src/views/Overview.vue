@@ -102,8 +102,26 @@
     <HexView v-show="activeTab === HEX_TAB" />
     <SettingsView ref="settingsView" v-show="activeTab === SETTINGS_TAB" />
 
-    <div v-if="isReplayActive" class="page-replay-controls">
+    <div
+      v-if="isReplayActive"
+      class="page-replay-controls"
+      :class="{ 'is-hidden': replayControlsHidden }"
+      @pointerenter="showReplayControls()"
+    >
+      <button
+        ref="replayRevealTrigger"
+        class="replay-reveal-trigger"
+        type="button"
+        title="Show replay controls"
+        aria-label="Show replay controls"
+        @click.stop="showReplayControls(true)"
+      >
+        <span aria-hidden="true" />
+      </button>
       <ReplayControls
+        class="page-replay-panel"
+        :inert="replayControlsHidden ? true : undefined"
+        :aria-hidden="replayControlsHidden || undefined"
         :state="replayState"
         :current="replayCurrent"
         :total="replayTotal"
@@ -117,6 +135,7 @@
         @seek="replaySeek"
         @speed-change="replayCtrl.speed = $event"
         @toggle-overlay="showCodec7Overlay = $event"
+        @close="hideReplayControls"
       />
     </div>
 
@@ -156,7 +175,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch } from "vue";
 import { Icon } from "@iconify/vue";
 import SettingsView from "./SettingsView.vue";
 import HexView from "./HexView.vue";
@@ -193,11 +212,14 @@ const replayState = ref<ReplayState>('idle');
 const replayCurrent = ref(0);
 const replayTotal = ref(0);
 const replayCodec7Detected = ref(false);
+const replayControlsHidden = ref(false);
+const replayRevealTrigger = ref<HTMLButtonElement>();
 
 replayCtrl.setEvents({
   onStateChange(s) {
     replayState.value = s;
     if (s === 'loading' || s === 'ready' || s === 'idle') replayCodec7Detected.value = false;
+    if (s === 'loading' || s === 'idle') replayControlsHidden.value = false;
   },
   onProgress(cur, total) {
     replayCurrent.value = cur;
@@ -294,6 +316,21 @@ const onKey = (e: KeyboardEvent) => {
 function isEditableTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
   return !!element?.closest('input, textarea, select, button, [contenteditable="true"]');
+}
+
+function hideReplayControls(event: MouseEvent) {
+  replayControlsHidden.value = true;
+  if (event.detail === 0) {
+    void nextTick(() => replayRevealTrigger.value?.focus({ preventScroll: true }));
+  }
+}
+
+function showReplayControls(focusControls = false) {
+  replayControlsHidden.value = false;
+  if (focusControls) {
+    void nextTick(() => replayRevealTrigger.value?.parentElement
+      ?.querySelector<HTMLButtonElement>('.replay-close')?.focus({ preventScroll: true }));
+  }
 }
 
 function replayPlay() {
@@ -675,16 +712,64 @@ onUnmounted(() => {
   z-index: 300;
   left: 50%;
   bottom: 0;
-  transform: translate(-50%, 100%);
+  width: min(570px, calc(100vw - 32px));
+  height: 12px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.replay-reveal-trigger {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.replay-reveal-trigger span {
+  width: 40px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--text-muted);
   opacity: 0;
+}
+.replay-reveal-trigger:focus-visible { outline: 2px solid #20b8a6; outline-offset: -2px; }
+.replay-reveal-trigger:focus-visible span { opacity: 1; }
+.page-replay-panel {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  transform: translateY(100%);
+  opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   transition: opacity 180ms ease, transform 180ms ease;
 }
-.page:hover .page-replay-controls,
-.page-replay-controls:focus-within {
-  transform: translate(-50%, 0);
+.page-replay-controls.is-hidden .page-replay-panel {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(100%);
+  transition: none;
+}
+.page-replay-controls:not(.is-hidden):hover .page-replay-panel,
+.page-replay-controls:not(.is-hidden):focus-within .page-replay-panel {
+  transform: translateY(0);
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse) {
+  .page-replay-controls:not(.is-hidden) .page-replay-panel {
+    transform: translateY(0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  .page-replay-controls.is-hidden .replay-reveal-trigger span { opacity: 0.65; }
 }
 .hello {
   margin: 0 0 8px;
@@ -959,11 +1044,7 @@ h1 {
   .main {
     padding: 16px 14px var(--page-bottom-space, 12px);
   }
-  .page-replay-controls {
-    transform: translate(-50%, 0);
-    opacity: 1;
-    pointer-events: auto;
-  }
+  .page-replay-controls { width: calc(100vw - 20px); }
   .empty {
     min-height: calc(100vh - 64px);
   }
