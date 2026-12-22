@@ -42,11 +42,6 @@
           @wifi-edit="onWifiEdit"
           @disconnect="$emit('disconnect')"
           @replay-choose-file="replayChooseFile"
-          @replay-run="replayRun"
-          @replay-pause="replayPause"
-          @replay-step-fwd="replayStepFwd"
-          @replay-step-back="replayStepBack"
-          @replay-restart="replayRestart"
           @replay-exit="replayExit"
           @replay-start-from-panel="replayStartFromPanel"
         />
@@ -83,11 +78,6 @@
           @wifi-edit="onWifiEdit"
           @disconnect="$emit('disconnect')"
           @replay-choose-file="replayChooseFile"
-          @replay-run="replayRun"
-          @replay-pause="replayPause"
-          @replay-step-fwd="replayStepFwd"
-          @replay-step-back="replayStepBack"
-          @replay-restart="replayRestart"
           @replay-exit="replayExit"
           @replay-start-from-panel="replayStartFromPanel"
         />
@@ -225,11 +215,6 @@ function replayChooseFile() {
   _replayFileInput.click();
 }
 
-function replayRun() { props.replayCtrl.play(); }
-function replayPause() { props.replayCtrl.pause(); }
-function replayStepFwd() { props.replayCtrl.stepForward(); }
-function replayStepBack() { props.replayCtrl.stepBackward(); }
-function replayRestart() { props.replayCtrl.replay(); }
 function replayExit() { props.replayCtrl.exit(); }
 function replayStartFromPanel() {
   if (props.replayState === 'ready') props.replayCtrl.play();

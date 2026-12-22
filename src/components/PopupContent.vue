@@ -76,7 +76,7 @@
       <div class="popup-status replay">Replay</div>
       <div class="connected-panel">
         <div class="popup-row"><span>File</span><b>{{ replayCtrl.fileName }}</b></div>
-        <div class="popup-row"><span>Frames</span><b>{{ replayCurrent }} / {{ replayTotal }}</b></div>
+        <div class="popup-row"><span>Frames</span><b class="popup-frame-count">{{ replayCurrent }} / {{ replayTotal }}</b></div>
         <div class="popup-row">
           <span>Speed</span>
           <input
@@ -87,31 +87,6 @@
             min="0.01" max="10.0" step="0.01"
           />
         </div>
-
-        <template v-if="replayState === 'ready'">
-          <button class="popup-action" @click="$emit('replayRun')">Run</button>
-        </template>
-        <template v-else-if="replayState === 'playing'">
-          <div class="replay-transport">
-            <button class="icon-btn mute" @click="$emit('replayStepBack')"><Icon icon="lucide:skip-back" /></button>
-            <button class="icon-btn" @click="$emit('replayPause')"><Icon icon="lucide:pause" /></button>
-            <button class="icon-btn mute" @click="$emit('replayStepFwd')"><Icon icon="lucide:skip-forward" /></button>
-          </div>
-        </template>
-        <template v-else-if="replayState === 'paused'">
-          <div class="replay-transport">
-            <button class="icon-btn mute" @click="$emit('replayStepBack')"><Icon icon="lucide:skip-back" /></button>
-            <button class="icon-btn" @click="$emit('replayRun')"><Icon icon="lucide:play" /></button>
-            <button class="icon-btn mute" @click="$emit('replayStepFwd')"><Icon icon="lucide:skip-forward" /></button>
-          </div>
-        </template>
-        <template v-else-if="replayState === 'finished'">
-          <div class="replay-transport">
-            <button class="icon-btn mute" @click="$emit('replayStepBack')"><Icon icon="lucide:skip-back" /></button>
-            <button class="icon-btn" @click="$emit('replayRestart')"><Icon icon="lucide:rotate-cw" /></button>
-            <button class="icon-btn danger" @click="$emit('replayExit')"><Icon icon="lucide:x" /></button>
-          </div>
-        </template>
 
         <button class="popup-action danger" @click="$emit('replayExit')">Cancel</button>
       </div>
@@ -151,11 +126,6 @@ defineEmits<{
   wifiEdit: [];
   disconnect: [];
   replayChooseFile: [];
-  replayRun: [];
-  replayPause: [];
-  replayStepFwd: [];
-  replayStepBack: [];
-  replayRestart: [];
   replayExit: [];
   replayStartFromPanel: [];
 }>();
@@ -198,6 +168,13 @@ defineEmits<{
   color: var(--text-muted);
 }
 .popup-row b { color: var(--text); font-weight: 600; }
+.popup-frame-count {
+  min-width: 12ch;
+  text-align: right;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .popup-hint { color: var(--text-muted); font-size: 12px; }
 
 .connect-panel,
@@ -334,7 +311,11 @@ defineEmits<{
   grid-column: 1 / -1;
 }
 .replay-speed {
-  width: 46px;
+  box-sizing: border-box;
+  width: 8ch;
+  min-width: 8ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
   border: 1px solid var(--card-border);
   border-radius: 6px;

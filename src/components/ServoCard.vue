@@ -29,7 +29,14 @@ const visualDeg = computed(() => Math.max(-45, Math.min(45, props.angle ?? 0)));
   font-size: 11px;
   font-weight: 900;
 }
-.mini-head b { color: var(--text); font-size: 15px; }
+.mini-head b {
+  min-width: 8ch;
+  color: var(--text);
+  text-align: right;
+  white-space: nowrap;
+  font: 700 15px "JetBrains Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
 .attitude {
   position: relative;
   container-type: size;

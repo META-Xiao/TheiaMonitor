@@ -89,6 +89,11 @@ const romPoints = ref<number[]>([]);
 const networkPoints = ref<number[]>([]);
 const networkRxKbps = ref<number | null>(null);
 
+function clearMcuLogs() {
+  logManager.clear();
+  mcuLogs.value = [];
+}
+
 function pushPoint(arr: number[][], i: number, v: number) {
   if (!arr[i]) arr[i] = [];
   arr[i] = [...arr[i].slice(-(HISTORY - 1)), v];
@@ -278,7 +283,7 @@ export function useTelemetry() {
 
   return {
     serialManager, resourceManager, imageManager,
-    current, mcuLogs, cliOutput, cliRunning, imageFps, wheelSpeeds, axleSpeedPoints, yawDeg,
+    current, mcuLogs, clearMcuLogs, cliOutput, cliRunning, imageFps, wheelSpeeds, axleSpeedPoints, yawDeg,
     slotPoints, networkPoints, networkRxKbps, networkRxLabel,
     resourceSlots, overviewCards,
     hasSignal, cpuVal, ramVal, romVal, speedMs,

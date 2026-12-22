@@ -32,7 +32,8 @@ let rafId = 0;
 let dirty = false;
 
 function pushRawData(data: Uint8Array) {
-  for (let i = 0; i < data.length; i++) {
+  const firstVisibleByte = Math.max(0, data.length - WINDOW);
+  for (let i = firstVisibleByte; i < data.length; i++) {
     ring[pos] = data[i];
     pos = (pos + 1) % WINDOW;
   }

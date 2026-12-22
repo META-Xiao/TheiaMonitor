@@ -2,7 +2,7 @@
   <div class="vision-pane" :class="{ embedded, fill, frameless }" :style="frameless ? { '--stream-ratio': streamRatio } : undefined">
     <div v-if="!frameless" class="pane-head">
       <span>{{ title }}</span>
-      <div v-if="showFps" class="pane-actions"><b>{{ fps > 0 ? fps.toFixed(1) + ' FPS' : '-- FPS' }}</b></div>
+      <div v-if="showFps" class="pane-actions"><b class="pane-fps">{{ fps > 0 ? fps.toFixed(1) + ' FPS' : '-- FPS' }}</b></div>
     </div>
     <div class="canvas-wrap">
       <div class="canvas-frame" :class="{ live: hasSignal }">
@@ -12,7 +12,7 @@
       </div>
     </div>
     <div v-if="!frameless" class="vision-foot">
-      <span>{{ imageSize.w > 0 ? `Source ${imageSize.w}×${imageSize.h}` : 'Source --×--' }}</span>
+      <span class="source-size">{{ imageSize.w > 0 ? `Source ${imageSize.w}×${imageSize.h}` : 'Source --×--' }}</span>
       <div class="vision-controls">
         <button class="ctrl-btn" @click="feedPaused = !feedPaused" :title="feedPaused ? 'Resume feed' : 'Pause feed'">
           <Icon :icon="feedPaused ? 'lucide:play' : 'lucide:pause-circle'" />
@@ -95,10 +95,18 @@ defineExpose({
 }
 .pane-head { top: 14px; }
 .vision-foot { bottom: 12px; }
+.pane-fps,
+.source-size {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pane-fps { min-width: 8ch; text-align: right; }
+.source-size { min-width: 15ch; }
 
 .canvas-wrap {
   position: absolute;
-  inset: 58px 42px 48px;
+  inset: 58px 16px 48px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -157,9 +165,7 @@ defineExpose({
 @media (max-width: 760px) {
   .vision-pane { height: 320px; }
 }
-@media (max-width: 640px) {
-  .vision-pane { height: 280px; }
-}
+@media (max-width: 640px) { .vision-pane { height: 280px; } }
 
 .canvas-frame { display: contents; }
 .vision-pane.frameless {

@@ -11,10 +11,10 @@
       >
         <Icon icon="lucide:arrow-down-to-line" />
       </button>
-      <button class="ctrl-btn" @click="$emit('clear')" title="Clear">
+      <button class="ctrl-btn" @click="clearLogs" title="Clear">
         <Icon icon="lucide:trash-2" />
       </button>
-      <em :class="status">{{ statusText }}</em>
+      <em class="log-status" :class="status">{{ statusText }}</em>
     </div>
     <div ref="bodyEl" class="log-body">
       <div v-if="!displayLogs.length" class="log-empty">Waiting for data...</div>
@@ -32,7 +32,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 
 const props = defineProps<{ title: string; logs: string[]; status: 'offline' | 'live' | 'replay' }>();
-defineEmits<{ clear: [] }>();
+const emit = defineEmits<{ clear: [] }>();
 
 const statusText = computed(() => {
   if (props.status === 'replay') return 'REPLAY';
@@ -44,6 +44,11 @@ let nextLogId = 0;
 interface LogEntry { id: number; text: string }
 
 const displayLogs = ref<LogEntry[]>([]);
+
+function clearLogs() {
+  displayLogs.value = [];
+  emit('clear');
+}
 
 watch(
   () => props.logs,
@@ -96,6 +101,12 @@ watch(
   flex-shrink: 0;
 }
 .log-title em {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 7ch;
+  min-width: 7ch;
   font-style: normal;
   font-size: 9px;
   padding: 1px 6px;
@@ -105,6 +116,7 @@ watch(
 .log-title em.live    { background: rgba(32,184,166,.15); color: #20b8a6; }
 .log-title em.offline { background: rgba(239,68,68,.12);  color: #ef4444; }
 .log-title em.replay  { background: rgba(59,130,246,.15); color: #2563eb; }
+.log-status { flex-shrink: 0; }
 [data-theme="dark"] .log-title em.live    { background: rgba(74,222,128,.15); color: #4ade80; }
 [data-theme="dark"] .log-title em.offline { background: rgba(248,113,113,.15); color: #f87171; }
 [data-theme="dark"] .log-title em.replay  { background: rgba(96,165,250,.15); color: #60a5fa; }
@@ -134,6 +146,7 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 2px;
+  scrollbar-gutter: stable;
 }
 .log-empty {
   color: var(--text-dim);
@@ -147,6 +160,8 @@ watch(
   font-family: "JetBrains Mono", Consolas, monospace;
   font-size: 11px;
   line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   flex-shrink: 0;
 }
 .log.warn { color: var(--log-warn-text); background: var(--log-warn-bg); }

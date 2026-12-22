@@ -123,6 +123,23 @@ export class ReplayController {
     }
   }
 
+  /** 跳转到进度位置，进度范围为 0..totalFrames。 */
+  seek(index: number): void {
+    if (this._state === 'idle' || this._state === 'loading' || this.frames.length === 0) return;
+    if (this._state === 'playing') this.pause();
+
+    const next = Math.max(0, Math.min(this.frames.length, Math.round(index)));
+    this._currentIdx = next;
+    if (next > 0) this._emitFrame(next - 1);
+    this.events.onProgress?.(next, this.frames.length);
+
+    const nextState: ReplayState = next >= this.frames.length ? 'finished' : next === 0 ? 'ready' : 'paused';
+    if (this._state !== nextState) {
+      this._state = nextState;
+      this.events.onStateChange?.(nextState);
+    }
+  }
+
   /** 重播（从头开始） */
   replay(): void {
     if (this._state !== 'finished' && this._state !== 'paused') return;

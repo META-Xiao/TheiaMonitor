@@ -65,14 +65,14 @@
       <div v-if="previewData" class="hex-preview">
         <div class="preview-head">
           <Icon icon="lucide:image" />
-          <span>Image Frame #{{ previewData.frameNum }}</span>
+          <span class="preview-frame-number">Image Frame #{{ previewData.frameNum }}</span>
           <span v-if="lockMode" class="lock-badge">LOCKED</span>
         </div>
         <div class="preview-meta">
-          <span>{{ previewData.width }}x{{ previewData.height }}</span>
+          <span class="preview-dimensions">{{ previewData.width }}x{{ previewData.height }}</span>
           <span>{{ previewData.pixelFormat }}</span>
           <span>{{ previewData.codec }}</span>
-          <span>{{ previewData.payloadLen }}B</span>
+          <span class="preview-payload-size">{{ previewData.payloadLen }}B</span>
         </div>
         <div class="preview-body">
           <div class="preview-canvas-wrap">
@@ -644,7 +644,7 @@ function formatSize(b: number): string {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  padding: 0 28px 72px;
+  padding: 0 28px var(--page-bottom-space, 36px);
   height: calc(100vh - 58px);
   color: var(--text);
   font-family: Inter, "Segoe UI", sans-serif;
@@ -682,6 +682,14 @@ function formatSize(b: number): string {
   display: flex; align-items: center; gap: 8px;
   font-size: 13px; font-weight: 800; flex-shrink: 0;
 }
+.preview-frame-number,
+.preview-meta span {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.preview-frame-number { min-width: 18ch; }
+.preview-dimensions { min-width: 8ch; }
+.preview-payload-size { min-width: 9ch; text-align: right; }
 .lock-badge {
   font-size: 9px; font-weight: 900; letter-spacing: .1em;
   padding: 2px 8px; border-radius: 999px;
