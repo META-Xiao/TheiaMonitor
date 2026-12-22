@@ -1,6 +1,7 @@
 import { SerialPortManager, TcpPortManager, deviceNameFromInfo } from './port';
 import { FrameParser, FrameParseError } from './parser';
 import { TelemetryFrame, BAUDRATE } from './protocol';
+import { performanceStatsEnabled, recordPerformanceSample } from './performanceStats';
 
 export type SerialEvent =
   | { type: 'CONNECTED'; info?: Record<string, unknown> }
@@ -33,8 +34,10 @@ export class TelemetrySerialManager {
     this.serialPort = new SerialPortManager();
     this.tcpPort = new TcpPortManager();
     this.frameParser = new FrameParser();
+    let lastTcpDataAt: number | null = null;
     this.tcpPort.onStreamReset(connected => {
       this.frameParser = new FrameParser();
+      lastTcpDataAt = null;
       this.tcpPeerConnected = connected;
       this.writeGeneration++;
       this.emitEvent({ type: 'PEER_CHANGED' });
@@ -42,10 +45,31 @@ export class TelemetrySerialManager {
 
     this.tcpPort.onData((data: Uint8Array) => {
       if (!this.isReading || this.mode !== 'tcp') return;
+      const measure = performanceStatsEnabled();
+      const startedAt = measure ? performance.now() : 0;
+      const arrivalInterval = lastTcpDataAt === null ? null : startedAt - lastTcpDataAt;
+      if (measure) {
+        lastTcpDataAt = startedAt;
+        recordPerformanceSample('tcp.chunk.bytes', data.length);
+        if (arrivalInterval !== null) recordPerformanceSample('tcp.chunk.arrival-interval.ms', arrivalInterval);
+      }
+
+      const rawStartedAt = measure ? performance.now() : 0;
+      let rawHandlerCount = 0;
       for (const h of this.rawHandlers) {
+        rawHandlerCount++;
         try { h(data); } catch (e) { console.error(e); }
       }
+      if (measure) {
+        recordPerformanceSample('tcp.raw-handler.count', rawHandlerCount);
+        recordPerformanceSample('tcp.raw-handlers.ms', performance.now() - rawStartedAt);
+      }
+
+      const parseStartedAt = measure ? performance.now() : 0;
       const results = this.frameParser.parse(data);
+      if (measure) recordPerformanceSample('tcp.parse.ms', performance.now() - parseStartedAt);
+
+      const dispatchStartedAt = measure ? performance.now() : 0;
       for (const result of results) {
         if (result instanceof FrameParseError) {
           this.emitEvent({ type: 'FRAME_ERROR', error: result });
@@ -53,6 +77,13 @@ export class TelemetrySerialManager {
           if (imageAckEnabled && result.type === 'IMAGE') this.acknowledgeImage(result.frameId);
           this.emitEvent({ type: 'FRAME', frame: result });
         }
+      }
+      if (measure) {
+        recordPerformanceSample('tcp.frames-per-chunk', results.length);
+        recordPerformanceSample('tcp.frame-dispatch.ms', performance.now() - dispatchStartedAt);
+        const processingTime = performance.now() - startedAt;
+        recordPerformanceSample('tcp.chunk-processing.ms', processingTime);
+        recordPerformanceSample('tcp.processing-exceeds-arrival-interval', arrivalInterval !== null && processingTime > arrivalInterval ? 1 : 0);
       }
     });
 

@@ -12,6 +12,7 @@
  *     data:     uint8[data_len]
  */
 import type { TelemetrySerialManager } from './manager';
+import { getPerformanceContext, performanceStatsEnabled, recordPerformanceSample, setPerformanceContext } from './performanceStats';
 export type RecordState = 'idle' | 'recording' | 'paused';
 
 export interface RecordEvents {
@@ -35,6 +36,8 @@ export class RecordController {
   private events: RecordEvents = {};
   private unsubRaw: (() => void) | null = null;
   private serialManager: TelemetrySerialManager;
+  private lastByteCountNotificationAt = 0;
+  private previousPerformanceContext = 'idle';
 
   constructor(serialManager: TelemetrySerialManager) {
     this.serialManager = serialManager;
@@ -51,14 +54,11 @@ export class RecordController {
     this.chunks = [];
     this._byteCount = 0;
     this._lastTs = performance.now();
-    this.unsubRaw = this.serialManager.onRawData((data) => {
-      const now = performance.now();
-      const delta = Math.round(now - this._lastTs);
-      this._lastTs = now;
-      this.chunks.push({ deltaMs: Math.min(delta, 65535), data: new Uint8Array(data) });
-      this._byteCount += data.length;
-      this.events.onByteCount?.(this._byteCount);
-    });
+    this.previousPerformanceContext = getPerformanceContext();
+    setPerformanceContext('raw-recording-active');
+    this.lastByteCountNotificationAt = this._lastTs;
+    this.notifyByteCount();
+    this.unsubRaw = this.serialManager.onRawData(data => this.handleRawData(data));
     this.events.onStateChange?.('recording');
   }
 
@@ -68,6 +68,8 @@ export class RecordController {
     this._state = 'paused';
     this.unsubRaw?.();
     this.unsubRaw = null;
+    this.notifyByteCount();
+    setPerformanceContext('raw-recording-paused');
     this.events.onStateChange?.('paused');
   }
 
@@ -76,14 +78,9 @@ export class RecordController {
     if (this._state !== 'paused') return;
     this._state = 'recording';
     this._lastTs = performance.now();
-    this.unsubRaw = this.serialManager.onRawData((data) => {
-      const now = performance.now();
-      const delta = Math.round(now - this._lastTs);
-      this._lastTs = now;
-      this.chunks.push({ deltaMs: Math.min(delta, 65535), data: new Uint8Array(data) });
-      this._byteCount += data.length;
-      this.events.onByteCount?.(this._byteCount);
-    });
+    this.lastByteCountNotificationAt = this._lastTs;
+    setPerformanceContext('raw-recording-active');
+    this.unsubRaw = this.serialManager.onRawData(data => this.handleRawData(data));
     this.events.onStateChange?.('recording');
   }
 
@@ -92,6 +89,8 @@ export class RecordController {
     if (this._state !== 'recording' && this._state !== 'paused') return;
     this.unsubRaw?.();
     this.unsubRaw = null;
+    this.notifyByteCount();
+    setPerformanceContext(this.previousPerformanceContext);
     this._saveFile();
     this._state = 'idle';
     this.chunks = [];
@@ -100,6 +99,36 @@ export class RecordController {
   }
 
   // ── 内部 ──
+
+  private handleRawData(data: Uint8Array): void {
+    const startedAt = performanceStatsEnabled() ? performance.now() : 0;
+    const now = performance.now();
+    const delta = Math.round(now - this._lastTs);
+    this._lastTs = now;
+    const copyStartedAt = performanceStatsEnabled() ? performance.now() : 0;
+    const chunk = new Uint8Array(data);
+    if (performanceStatsEnabled()) recordPerformanceSample('record.byte-copy.ms', performance.now() - copyStartedAt);
+    this.chunks.push({ deltaMs: Math.min(delta, 65535), data: chunk });
+    this._byteCount += data.length;
+
+    if (performanceStatsEnabled()) {
+      recordPerformanceSample('record.raw-handler.ms', performance.now() - startedAt);
+      recordPerformanceSample('record.chunk.count', 1);
+      recordPerformanceSample('record.chunk.bytes', data.length);
+      recordPerformanceSample('record.chunk.arrival-interval.ms', delta);
+    }
+
+    const notificationAt = performance.now();
+    if (notificationAt - this.lastByteCountNotificationAt >= 150) {
+      this.notifyByteCount();
+      this.lastByteCountNotificationAt = notificationAt;
+    }
+  }
+
+  private notifyByteCount(): void {
+    if (performanceStatsEnabled()) recordPerformanceSample('record.byte-count-callback.count', 1);
+    this.events.onByteCount?.(this._byteCount);
+  }
 
   private _saveFile(): void {
     if (this.chunks.length === 0) return;
