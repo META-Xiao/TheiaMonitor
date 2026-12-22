@@ -1,0 +1,24 @@
+{
+  "protocol": "theia.ipm",
+  "version": 1,
+  "source_px": [188, 120],
+  "output_px": [188, 120],
+  "enabled": true,
+  "linear_sampling": true,
+  "homography_image_to_output_px": [
+    [-9.16431420734647, -14.510219189575693, 844.901045814603],
+    [-0.7500063271560397, -25.13398815892652, 848.2067437881466],
+    [-0.006302574177781848, -0.15971596971429344, 1.0]
+  ],
+  "ground_plane_source_valid_top_px": 7,
+  "ground_plane_source_valid_rect_px_xyxy": [0, 7, 188, 120],
+  "excluded_source_rect_px_xyxy": [68, 82, 112, 120],
+  "near_lateral_correction": {
+    "enabled": true,
+    "source_row_start_px": 90,
+    "source_row_end_px": 119,
+    "center_output_x_px": 92.0,
+    "scale_start": 1.0,
+    "scale_end": 1.115
+  }
+}
