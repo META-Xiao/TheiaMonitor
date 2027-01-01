@@ -189,7 +189,6 @@ export class FrameParser {
     const height = this.buffer[5];
     const format = this.buffer[6];
     const payloadSize = length - 5; // 减去 Frame(2)+Width(1)+Height(1)+Format(1)
-    const payload = this.buffer.slice(7, 7 + payloadSize);
     const checksum = this.buffer[this.bufferPos - 1];
 
     // 验证 Payload 尺寸：仅 RAW codec 校验（压缩/编码 codec 不适用）
@@ -205,16 +204,16 @@ export class FrameParser {
       }
     }
 
-    const dataToCheck = new Uint8Array(1 + this.bufferPos - 1);
-    dataToCheck[0] = FRAME_TYPE.IMAGE;
-    dataToCheck.set(this.buffer.slice(0, this.bufferPos - 1), 1);
-    if (!verifyChecksum(dataToCheck, checksum)) {
+    let checksumSum = FRAME_TYPE.IMAGE;
+    for (let i = 0; i < this.bufferPos - 1; i++) checksumSum += this.buffer[i];
+    if ((checksumSum & 0xFF) !== checksum) {
       throw new FrameParseError(
         'IMAGE_CHECKSUM_ERROR',
         `Image frame checksum mismatch`,
       );
     }
 
+    const payload = this.buffer.slice(7, 7 + payloadSize);
     this.resetState();
 
     const frame: ImageFrame = {
@@ -226,7 +225,7 @@ export class FrameParser {
       format,
       pixelFormat,
       codec,
-      payload: new Uint8Array(payload),
+      payload,
       checksum,
     };
 

@@ -5,14 +5,15 @@
   <slot>
     <svg :viewBox="`0 0 ${viewW} ${viewH}`" preserveAspectRatio="none" class="card-chart">
       <template v-if="points.length >= 2">
-        <path class="card-area" :d="areaPath(points, viewW, viewH, max, chartType === 'delta', min)" />
-        <path class="card-line" :d="chartType === 'delta' ? smoothPath(points, viewW, viewH, max, min) : linePath(points, viewW, viewH, max, min)" :style="color ? { stroke: color } : {}" />
+        <path class="card-area" :d="areaPath(points, viewW, viewH, chartMax, chartType === 'delta', chartMin)" />
+        <path class="card-line" :d="chartType === 'delta' ? smoothPath(points, viewW, viewH, chartMax, chartMin) : linePath(points, viewW, viewH, chartMax, chartMin)" :style="color ? { stroke: color } : {}" />
       </template>
     </svg>
   </slot>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useChartPath } from '../composables/useChartPath';
 
 const props = withDefaults(defineProps<{
@@ -26,9 +27,26 @@ const props = withDefaults(defineProps<{
   viewW?: number
   viewH?: number
   chartType?: 'line' | 'delta'
-}>(), { max: 100, min: 0, padding: 9, viewW: 220, viewH: 88, chartType: 'line' });
+  autoScale?: boolean
+}>(), { max: 100, min: 0, padding: 9, viewW: 220, viewH: 88, chartType: 'line', autoScale: false });
 
 const { linePath, smoothPath, areaPath } = useChartPath(props.padding);
+
+function niceStep(value: number): number {
+  const rough = Math.max(value / 4, Number.EPSILON);
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const fraction = rough / magnitude;
+  const factor = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
+  return factor * magnitude;
+}
+
+const chartMax = computed(() => {
+  if (!props.autoScale) return props.max;
+  const peak = Math.max(0, ...props.points.filter(Number.isFinite).map(Math.abs));
+  const step = niceStep(peak || 1);
+  return Math.max(step, Math.ceil(peak / step) * step);
+});
+const chartMin = computed(() => props.autoScale ? -chartMax.value : props.min);
 </script>
 
 <style scoped>
@@ -41,8 +59,12 @@ const { linePath, smoothPath, areaPath } = useChartPath(props.padding);
   font-weight: 900;
 }
 .card-head b {
+  min-width: 8ch;
   color: var(--text);
-  font-size: 15px;
+  text-align: right;
+  white-space: nowrap;
+  font: 700 15px "JetBrains Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
 }
 .card-chart {
   width: 100%;

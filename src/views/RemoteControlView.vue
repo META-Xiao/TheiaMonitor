@@ -111,13 +111,14 @@
               :color="wheel.color"
               :min="-wheelRange"
               :max="wheelRange"
+              auto-scale
             />
           </div>
         </section>
 
         <section class="resource-grid" aria-label="Vehicle resources">
           <div class="metric-card">
-            <SensorCard label="Speed" :value="axleSpeedLabel" :points="axleSpeedPoints" :min="-wheelRange" :max="wheelRange" />
+            <SensorCard label="Speed" :value="axleSpeedLabel" :points="axleSpeedPoints" auto-scale />
           </div>
           <div v-for="card in remoteResourceCards" :key="card.id" class="metric-card">
             <SensorCard v-bind="card" />
@@ -589,7 +590,7 @@ onUnmounted(() => {
 
 <style scoped>
 .remote-view {
-  padding: 0 28px 36px;
+  padding: 0 28px var(--page-bottom-space, 36px);
 }
 .remote-view:focus { outline: none; }
 .remote-header {
@@ -725,14 +726,14 @@ kbd.held { background: #a8e5d7; color: #123c35; border-color: #409988; }
 .stream-hud {
   left: clamp(8px, 2%, 24px);
   display: grid;
-  grid-template-columns: max-content max-content;
+  grid-template-columns: max-content minmax(10ch, 12ch);
   gap: 2px 8px;
 }
-.stream-hud:has(.hud-trend, .yaw-indicator) { grid-template-columns: max-content max-content 48px; }
-.stream-hud > div { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
-.stream-hud dt { color: #a5ebcc; }
-.stream-fps { right: clamp(8px, 2%, 24px); }
-.stream-hud dd { white-space: nowrap; }
+.stream-hud:has(.hud-trend, .yaw-indicator) { grid-template-columns: max-content minmax(10ch, 12ch) 48px; }
+.stream-hud > div { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-width: 0; }
+.stream-hud dt { color: #a5ebcc; white-space: nowrap; }
+.stream-fps { right: clamp(8px, 2%, 24px); min-width: 8ch; text-align: right; font-variant-numeric: tabular-nums; }
+.stream-hud dd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hud-trend { flex: none; width: 48px; height: 14px; margin-left: auto; filter: drop-shadow(0 1px 1px #0c1016); }
 .hud-trend path { fill: none; stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; }
 .metrics { grid-area: metrics; min-width: 0; display: grid; gap: 12px; }
@@ -751,7 +752,7 @@ kbd.held { background: #a8e5d7; color: #123c35; border-color: #409988; }
     min-height: calc(100dvh - var(--remote-nav-height));
     display: flex;
     flex-direction: column;
-    padding-bottom: 12px;
+    padding-bottom: var(--page-bottom-space, 12px);
   }
   .remote-header { flex-wrap: wrap; row-gap: 8px; }
   .cockpit {
@@ -862,7 +863,7 @@ kbd.held { background: #a8e5d7; color: #123c35; border-color: #409988; }
 }
 
 @media (orientation: landscape) {
-  .remote-view { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: 10px; }
+  .remote-view { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--page-bottom-space, 10px); }
   .remote-header { margin-bottom: clamp(6px, 1.8vh, 18px); }
   .cockpit { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); grid-template-areas: 'vision control'; }
   .cockpit .remote-vision { height: 100%; min-height: 0; max-height: none; aspect-ratio: auto; }
@@ -884,7 +885,7 @@ kbd.held { background: #a8e5d7; color: #123c35; border-color: #409988; }
 }
 
 @media (max-width: 640px) and (max-height: 480px), (pointer: coarse) and (max-height: 480px) {
-  .remote-view { padding-bottom: 7px; }
+  .remote-view { padding-bottom: var(--page-bottom-space, 7px); }
   .cockpit { gap: 6px; }
   .pedal { gap: 3px; }
   .pedal::before { height: 12px; }

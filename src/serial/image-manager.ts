@@ -6,6 +6,7 @@ import {
   ImageProcessingConfig,
 } from './image-processor';
 import { ImageFrame } from './protocol';
+import { performanceStatsEnabled, recordPerformanceSample } from './performanceStats';
 
 /**
  * 图像处理事件
@@ -42,6 +43,7 @@ export class ImageProcessManager {
   private eventHandlers: Set<ImageProcessEventHandler> = new Set();
   private unsubscribeSerialEvents: (() => void) | null = null;
   private statsUpdateInterval: NodeJS.Timeout | null = null;
+  private lastImageReceivedAt: number | null = null;
 
   constructor(
     serialManager: TelemetrySerialManager,
@@ -152,6 +154,14 @@ export class ImageProcessManager {
    * 私有方法：处理图像帧
    */
   private handleImageFrame(frame: ImageFrame): void {
+    if (performanceStatsEnabled()) {
+      const now = performance.now();
+      if (this.lastImageReceivedAt !== null) {
+        recordPerformanceSample('image.frame-arrival-interval.ms', now - this.lastImageReceivedAt);
+      }
+      this.lastImageReceivedAt = now;
+      recordPerformanceSample('image.pending-frames', 0);
+    }
     const processed = this.processor.process(frame);
     this.store.storeFrame(processed);
 

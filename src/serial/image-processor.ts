@@ -1,4 +1,5 @@
 import { ImageFrame, PixelFormat, Codec } from './protocol';
+import { performanceStatsEnabled, recordPerformanceSample } from './performanceStats';
 
 export interface CoordinateBoundary {
   space: 'image' | 'ipm';
@@ -51,10 +52,13 @@ export class ImageFrameProcessor {
    * @returns 处理后的图像数据
    */
   process(frame: ImageFrame): ProcessedImageData {
+    const measure = performanceStatsEnabled();
+    const processStartedAt = measure ? performance.now() : 0;
     const { frameId, width, height, pixelFormat, codec, payload } = frame;
 
     // 1. 解码 Payload → RAW 像素数据
     let raw: Uint8Array;
+    const decodeStartedAt = measure ? performance.now() : 0;
     if (codec === Codec.RAW) {
       raw = payload;
     } else if (codec === Codec.CoordinateBoundary) {
@@ -62,10 +66,12 @@ export class ImageFrameProcessor {
         throw new Error(`RAW + Line Overlay only supports Binary1/Gray8, got ${PixelFormat[pixelFormat]}`);
       }
       const imgSize = this.expectedRawSize(pixelFormat, width, height);
-      raw = payload.slice(0, imgSize);
+      raw = payload.subarray(0, imgSize);
     } else {
       raw = this.decodePayload(payload, codec, pixelFormat, width, height);
     }
+
+    if (measure) recordPerformanceSample('image.payload-decode.ms', performance.now() - decodeStartedAt);
 
     // 2. 验证 RAW 数据大小
     const expected = this.expectedRawSize(pixelFormat, width, height);
@@ -76,16 +82,25 @@ export class ImageFrameProcessor {
       );
     }
 
+    const rgbaStartedAt = measure ? performance.now() : 0;
+    const pixelData = this.rawToRGBA(raw, pixelFormat, width, height);
+    if (measure) {
+      recordPerformanceSample('image.raw-to-rgba.ms', performance.now() - rgbaStartedAt);
+      recordPerformanceSample('image.rgba-buffer.allocations', 1);
+    }
+
     const processed: ProcessedImageData = {
       frameId,
       width,
       height,
-      pixelData: this.rawToRGBA(raw, pixelFormat, width, height),
+      pixelData,
       timestamp: performance.now(),
     };
 
     if (codec === Codec.CoordinateBoundary) {
+      const boundaryStartedAt = measure ? performance.now() : 0;
       processed.boundaries = decodeCoordinateBoundaries(payload.subarray(expected));
+      if (measure) recordPerformanceSample('image.boundary-decode.ms', performance.now() - boundaryStartedAt);
     }
 
     // 缓存解码成功的参考帧
@@ -93,6 +108,7 @@ export class ImageFrameProcessor {
       this.iFrameCache = raw;
     }
     this.lastProcessedFrame = processed;
+    if (measure) recordPerformanceSample('image.process.ms', performance.now() - processStartedAt);
     return processed;
   }
 

@@ -55,6 +55,7 @@
                   :points="card.points"
                   :max="card.max"
                   :chart-type="card.chartType"
+                  :auto-scale="card.label.trim().toLowerCase() === 'speed'"
                 />
                 <button class="tz-remove" @click.stop="removeOverviewCard(card.id)"><Icon icon="lucide:x" /></button>
               </div>
@@ -74,7 +75,7 @@
             </section>
 
             <aside class="mcu-card">
-              <LogCard title="MCU output" :logs="mcuLogs" :status="connectionStatus" @clear="mcuLogs.length = 0" />
+              <LogCard title="MCU output" :logs="mcuLogs" :status="connectionStatus" @clear="clearMcuLogs" />
             </aside>
           </section>
 
@@ -85,9 +86,10 @@
 
         <VisionPane class="overview-vision" ref="visionPaneRef" :fps="imageFps" :image-size="imageSize" :has-signal="!!latestImage" />
       </section>
+
     </main>
 
-    <InversePerspectiveView v-show="activeTab === 1" :frame="latestImage" :fps="imageFps" />
+    <InversePerspectiveView v-show="activeTab === 1" :active="activeTab === 1" :frame="latestImage" :fps="imageFps" />
     <RemoteControlView
       v-if="activeTab === REMOTE_TAB"
       ref="remoteControlRef"
@@ -99,6 +101,43 @@
     />
     <HexView v-show="activeTab === HEX_TAB" />
     <SettingsView ref="settingsView" v-show="activeTab === SETTINGS_TAB" />
+
+    <div
+      v-if="isReplayActive"
+      class="page-replay-controls"
+      :class="{ 'is-hidden': replayControlsHidden }"
+      @pointerenter="onReplayControlsPointerEnter"
+    >
+      <button
+        ref="replayRevealTrigger"
+        class="replay-reveal-trigger"
+        type="button"
+        title="Show replay controls"
+        aria-label="Show replay controls"
+        @click.stop="showReplayControls(true)"
+      >
+        <span aria-hidden="true" />
+      </button>
+      <ReplayControls
+        class="page-replay-panel"
+        :inert="replayControlsHidden ? true : undefined"
+        :aria-hidden="replayControlsHidden || undefined"
+        :state="replayState"
+        :current="replayCurrent"
+        :total="replayTotal"
+        :speed="replayCtrl.speed"
+        :show-overlay-toggle="showReplayOverlayToggle"
+        :overlay-enabled="showCodec7Overlay"
+        @play="replayPlay"
+        @pause="replayPause"
+        @step-back="replayStepBack"
+        @step-forward="replayStepForward"
+        @seek="replaySeek"
+        @speed-change="replayCtrl.speed = $event"
+        @toggle-overlay="showCodec7Overlay = $event"
+        @close="hideReplayControls"
+      />
+    </div>
 
     <!-- 移动端底部导航 -->
     <nav class="bottom-nav">
@@ -136,19 +175,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch } from "vue";
 import { Icon } from "@iconify/vue";
 import SettingsView from "./SettingsView.vue";
 import HexView from "./HexView.vue";
 import RemoteControlView from "./RemoteControlView.vue";
 import InversePerspectiveView from "./InversePerspectiveView.vue";
-import { ipmMatrix } from "../stores/vision";
+import { ipmMatrix, ipmNearLateralCorrection, ipmSourceRegion, showCodec7Overlay } from "../stores/vision";
 import { renderVisionFrame } from "../utils/visionFrame";
 import LogCard from "../components/LogCard.vue";
 import AvatarMenu from "../components/AvatarMenu.vue";
 import CliPanel from "../components/CliPanel.vue";
 import { useVisionRecording, visionRecordingKey } from "../composables/useVisionRecording";
 import VisionPane from "../components/VisionPane.vue";
+import ReplayControls from "../components/ReplayControls.vue";
 import BinOutputSimple from "../components/BinOutputSimple.vue";
 import SensorCard from "../components/SensorCard.vue";
 import ServoCard from "../components/ServoCard.vue";
@@ -160,7 +200,9 @@ import type { ReplayState } from "../serial/replay";
 import { RecordController } from "../serial/record";
 import type { RecordState } from "../serial/record";
 import type { ProcessedImageData } from "../serial/image-processor";
+import { Codec } from "../serial/protocol";
 import { serialManager as _sm } from "../composables/useTelemetry";
+import { performanceStatsEnabled, recordPerformanceSample } from "../serial/performanceStats";
 
 const videoRecording = useVisionRecording();
 provide(visionRecordingKey, videoRecording);
@@ -169,10 +211,15 @@ const replayCtrl = new ReplayController(_sm);
 const replayState = ref<ReplayState>('idle');
 const replayCurrent = ref(0);
 const replayTotal = ref(0);
+const replayCodec7Detected = ref(false);
+const replayControlsHidden = ref(false);
+const replayRevealTrigger = ref<HTMLButtonElement>();
 
 replayCtrl.setEvents({
   onStateChange(s) {
     replayState.value = s;
+    if (s === 'loading' || s === 'ready' || s === 'idle') replayCodec7Detected.value = false;
+    if (s === 'loading' || s === 'idle') replayControlsHidden.value = false;
   },
   onProgress(cur, total) {
     replayCurrent.value = cur;
@@ -194,7 +241,7 @@ recordCtrl.setEvents({
 });
 
 const {
-  mcuLogs, imageFps, imageManager, serialManager,
+  mcuLogs, clearMcuLogs, imageFps, imageManager, serialManager,
   overviewCards,
 } = useTelemetry();
 
@@ -253,9 +300,69 @@ const cliOpen = ref(false);
 
 const onKey = (e: KeyboardEvent) => {
   if (e.ctrlKey && e.key === "j") { e.preventDefault(); cliOpen.value = !cliOpen.value; }
+  if (!isReplayActive.value || isEditableTarget(e.target)) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    replayToggle();
+  } else if (e.code === 'ArrowLeft' || e.key === 'Left') {
+    e.preventDefault();
+    replayStepBack();
+  } else if (e.code === 'ArrowRight' || e.key === 'Right') {
+    e.preventDefault();
+    replayStepForward();
+  }
 };
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  return !!element?.closest('input, textarea, select, button, [contenteditable="true"]');
+}
+
+function hideReplayControls(event: MouseEvent) {
+  replayControlsHidden.value = true;
+  if (event.detail === 0) {
+    void nextTick(() => replayRevealTrigger.value?.focus({ preventScroll: true }));
+  }
+}
+
+function onReplayControlsPointerEnter(event: PointerEvent) {
+  if (event.pointerType !== 'touch' && replayControlsHidden.value) showReplayControls();
+}
+
+function showReplayControls(focusControls = false) {
+  replayControlsHidden.value = false;
+  if (focusControls) {
+    void nextTick(() => replayRevealTrigger.value?.parentElement
+      ?.querySelector<HTMLButtonElement>('.replay-close')?.focus({ preventScroll: true }));
+  }
+}
+
+function replayPlay() {
+  if (replayState.value === 'finished') replayCtrl.replay();
+  else replayCtrl.play();
+}
+
+function replayPause() { replayCtrl.pause(); }
+
+function replayStepBack() {
+  if (replayState.value === 'playing') replayCtrl.pause();
+  replayCtrl.stepBackward();
+}
+
+function replayStepForward() {
+  if (replayState.value === 'playing') replayCtrl.pause();
+  replayCtrl.stepForward();
+}
+
+function replaySeek(index: number) { replayCtrl.seek(index); }
+
+function replayToggle() {
+  if (replayState.value === 'playing') replayPause();
+  else replayPlay();
+}
+
 const isReplayActive = computed(() => replayState.value !== 'idle' && replayState.value !== 'loading');
+const showReplayOverlayToggle = computed(() => isReplayActive.value && replayCodec7Detected.value);
 
 const connectionStatus = computed<'offline' | 'live' | 'replay'>(() => {
   if (isReplayActive.value) return 'replay';
@@ -360,19 +467,51 @@ const latestImage = shallowRef<ProcessedImageData | null>(imageManager.getCurren
 const imageSize = computed(() => ({ w: latestImage.value?.width ?? 0, h: latestImage.value?.height ?? 0 }));
 let unsubImage: (() => void) | null = null;
 
-// 热更新会替换子组件画布，绘制时读取当前引用；恢复播放立即显示最新帧。
-watch([latestImage, ipmMatrix, () => visibleVisionPane.value?.canvas, () => visibleVisionPane.value?.isPaused], () => {
+// At most one latest-frame draw per browser paint, even when chunks arrive in a burst.
+let renderFrameId = 0;
+const canvasImages = new WeakMap<HTMLCanvasElement, ImageData>();
+function renderLatestVisionFrame() {
+  renderFrameId = 0;
   const frame = latestImage.value;
-  const canvas = visibleVisionPane.value?.canvas;
-  if (!frame || !canvas || visibleVisionPane.value?.isPaused) return;
-  const context = canvas.getContext('2d');
-  if (!context) return;
+  const pane = visibleVisionPane.value;
+  const canvas = pane?.canvas;
+  if (!frame || !canvas || pane?.isPaused) return;
+
   const { width, height } = frame;
-  const pixelData = renderVisionFrame(frame, ipmMatrix.value);
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
-  context.putImageData(new ImageData(new Uint8ClampedArray(pixelData), width, height), 0, 0);
-}, { immediate: true, flush: 'post' });
+  let image = canvasImages.get(canvas);
+  if (!image || image.width !== width || image.height !== height) {
+    image = new ImageData(new Uint8ClampedArray(width * height * 4), width, height);
+    canvasImages.set(canvas, image);
+  }
+
+  const measure = performanceStatsEnabled();
+  const renderStartedAt = measure ? performance.now() : 0;
+  renderVisionFrame(frame, ipmMatrix.value, undefined, true, showCodec7Overlay.value, image.data, ipmNearLateralCorrection.value, ipmSourceRegion.value);
+  if (measure) {
+    recordPerformanceSample('overview.frame-age.ms', performance.now() - frame.timestamp);
+    recordPerformanceSample('overview.render.ms', performance.now() - renderStartedAt);
+  }
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  const putStartedAt = measure ? performance.now() : 0;
+  context.putImageData(image, 0, 0);
+  if (measure) {
+    recordPerformanceSample('overview.put-image-data.ms', performance.now() - putStartedAt);
+    recordPerformanceSample('overview.rendered-frame.count', 1);
+  }
+}
+
+function queueVisionRender() {
+  const pane = visibleVisionPane.value;
+  if (!latestImage.value || !pane?.canvas || pane.isPaused || renderFrameId) return;
+  renderFrameId = requestAnimationFrame(renderLatestVisionFrame);
+}
+
+watch([latestImage, ipmMatrix, ipmNearLateralCorrection, ipmSourceRegion, showCodec7Overlay, () => visibleVisionPane.value?.canvas, () => visibleVisionPane.value?.isPaused], queueVisionRender,
+  { immediate: true, flush: 'post' });
+onUnmounted(() => cancelAnimationFrame(renderFrameId));
 
 console.log('%c' + [
 "████████ ██   ██ ███████ ██  █████                         ",
@@ -398,7 +537,10 @@ onMounted(() => {
   window.addEventListener("keydown", onKey);
   nowTimer = setInterval(() => { now.value = Date.now(); }, 1000);
   unsubImage = imageManager.on((event) => {
-    if (event.type === 'IMAGE_RECEIVED') latestImage.value = event.data;
+    if (event.type === 'IMAGE_RECEIVED') {
+      if (performanceStatsEnabled()) recordPerformanceSample('overview.image-events.count', 1);
+      latestImage.value = event.data;
+    }
   });
   unsubRaw = serialManager.onRawData((data) => {
     binOutputRef.value?.pushRawData(data);
@@ -406,7 +548,12 @@ onMounted(() => {
   // Replay mode: feed parsed frames to BinOutput (live mode uses raw path above)
   unsubReplayFrames = serialManager.on((event) => {
     if (event.type === 'FRAME') {
-      binOutputRef.value?.pushFrame(event.frame);
+      if (isReplayActive.value) {
+        if (event.frame.type === 'IMAGE' && event.frame.codec === Codec.CoordinateBoundary) {
+          replayCodec7Detected.value = true;
+        }
+        binOutputRef.value?.pushFrame(event.frame);
+      }
     } else if (event.type === 'PEER_CHANGED' || event.type === 'CONNECTED' || event.type === 'DISCONNECTED') {
       tcpDeviceConnected.value = serialManager.isVehicleWritable();
     }
@@ -439,6 +586,8 @@ onUnmounted(() => {
 .connection-error button { border: 0; background: transparent; color: inherit; font-size: 20px; cursor: pointer; }
 
 .page {
+  --page-bottom-space: 36px;
+  --bottom-nav-height: 64px;
   height: 100vh;
   overflow-y: auto;
   overflow-x: hidden;
@@ -447,6 +596,7 @@ onUnmounted(() => {
   background: var(--bg);
 }
 @media (orientation: landscape) {
+  .page { --page-bottom-space: 10px; }
   .page.remote-page-active { display: flex; flex-direction: column; height: 100dvh; }
   .remote-page-active > .nav, .remote-page-active > .connection-error { flex-shrink: 0; }
 }
@@ -507,7 +657,7 @@ onUnmounted(() => {
   left: 0;
   right: 0;
   z-index: 200;
-  height: 64px;
+  height: var(--bottom-nav-height);
   padding: 0 20px;
   align-items: center;
   background: var(--card-bg);
@@ -559,7 +709,76 @@ onUnmounted(() => {
   font-size: 10px;
 }
 .main {
-  padding: 0 28px 72px;
+  position: relative;
+  padding: 0 28px var(--page-bottom-space, 36px);
+}
+.page-replay-controls {
+  position: fixed;
+  z-index: 300;
+  left: 50%;
+  bottom: 0;
+  width: min(570px, calc(100vw - 32px));
+  height: 32px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.replay-reveal-trigger {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.replay-reveal-trigger span {
+  width: 40px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--text-muted);
+  opacity: 0;
+}
+.replay-reveal-trigger:focus-visible { outline: 2px solid #20b8a6; outline-offset: -2px; }
+.replay-reveal-trigger:focus-visible span { opacity: 1; }
+.page-replay-panel {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  transform: translateY(100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+.page-replay-controls.is-hidden .page-replay-panel {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(100%);
+  transition: none;
+}
+.page-replay-controls:not(.is-hidden):hover .page-replay-panel,
+.page-replay-controls:not(.is-hidden):focus-within .page-replay-panel {
+  transform: translateY(0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse) {
+  .page-replay-controls { height: 44px; }
+  .page-replay-controls:not(.is-hidden) .page-replay-panel {
+    transform: translateY(0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  .page-replay-controls.is-hidden .replay-reveal-trigger span { opacity: 0.65; }
+}
+@media (max-width: 640px) and (hover: none), (max-width: 640px) and (pointer: coarse) {
+  .page-replay-controls.is-hidden { bottom: var(--bottom-nav-height); }
 }
 .hello {
   margin: 0 0 8px;
@@ -575,7 +794,7 @@ h1 {
 }
 .content-layout {
   display: grid;
-  grid-template-columns: minmax(620px, 48%) minmax(560px, 1fr);
+  grid-template-columns: minmax(560px, 44%) minmax(620px, 1fr);
   gap: 18px;
   align-items: start;
 }
@@ -702,10 +921,10 @@ h1 {
 }
 @media (1040px < width <= 1360px) {
   .main {
-    padding: 0 22px 24px;
+    padding: 0 22px var(--page-bottom-space, 36px);
   }
   .content-layout {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
     gap: 14px;
   }
   .left-column {
@@ -793,7 +1012,7 @@ h1 {
     overflow: auto;
   }
   .main {
-    padding: 6px 14px 22px;
+    padding: 6px 14px var(--page-bottom-space, 36px);
   }
   .telemetry-zone {
     grid-template-columns: 1fr;
@@ -808,6 +1027,7 @@ h1 {
 
 /* ── 移动端：底部导航接管 ── */
 @media (max-width: 640px) {
+  .page { --page-bottom-space: 12px; }
   /* 顶部 nav 滑出 */
   .nav {
     transform: translateY(-100%);
@@ -828,11 +1048,12 @@ h1 {
 
   /* 页面内容留出底部空间 */
   .page {
-    padding-bottom: 64px;
+    padding-bottom: var(--bottom-nav-height);
   }
   .main {
-    padding: 16px 14px 8px;
+    padding: 16px 14px var(--page-bottom-space, 12px);
   }
+  .page-replay-controls { width: calc(100vw - 20px); }
   .empty {
     min-height: calc(100vh - 64px);
   }
@@ -890,6 +1111,17 @@ h1 {
   h1 {
     font-size: clamp(24px, 7vw, 36px);
   }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .page { --page-bottom-space: 12px; }
+}
+@media (orientation: landscape) {
+  .page { --page-bottom-space: 10px; }
+}
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 640px),
+       (orientation: landscape) and (max-height: 480px) and (pointer: coarse) {
+  .page { --page-bottom-space: 7px; }
 }
 
 .logo {

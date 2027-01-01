@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="settings">
     <div class="settings-header">
       <p class="hello">Configure your environment</p>
@@ -189,29 +189,83 @@
                 >
               </div>
             </div>
-            <div class="field">
-              <label
-                >FPS Cap <b>{{ display.fpsCap }}</b></label
+            <label class="display-toggle">
+              <span>
+                <b>Codec 7 Track Edge Overlay</b>
+                <small>Show track-edge lines carried by the Codec 7 image stream.</small>
+              </span>
+              <span
+                class="toggle"
+                :class="{ on: showCodec7Overlay }"
+                role="switch"
+                :aria-checked="showCodec7Overlay"
               >
-              <input
-                type="range"
-                min="10"
-                max="60"
-                step="5"
-                v-model.number="display.fpsCap"
+                <input v-model="showCodec7Overlay" type="checkbox" aria-label="Codec 7 Track Edge Overlay" />
+                <span class="thumb" />
+              </span>
+            </label>
+            <div class="field ipm-view-field">
+              <label>IPM Field of View</label>
+              <AppSelect
+                :model-value="ipmViewScale"
+                :options="ipmViewScaleOptions"
+                @update:model-value="setIpmViewScale"
               />
             </div>
-            <div class="field">
-              <label
-                >Canvas Scale <b>{{ display.canvasScale }}×</b></label
+            <div class="ipm-settings">
+              <button
+                class="ipm-settings-head"
+                type="button"
+                :aria-expanded="ipmExpanded"
+                aria-controls="ipm-settings-body"
+                @click="ipmExpanded = !ipmExpanded"
               >
-              <input
-                type="range"
-                min="1"
-                max="4"
-                step="0.5"
-                v-model.number="display.canvasScale"
-              />
+                <span>
+                  <strong>Inverse Perspective</strong>
+                  <small>Image → IPM · 3 × 3</small>
+                </span>
+                <span class="ipm-settings-meta">
+                  <span class="ipm-state">{{ ipmDraftEnabled ? 'Enabled' : 'Disabled' }}</span>
+                  <Icon class="ipm-chevron" :class="{ expanded: ipmExpanded }" icon="lucide:chevron-down" />
+                </span>
+              </button>
+              <div v-show="ipmExpanded" id="ipm-settings-body" class="ipm-settings-body">
+                <div class="matrix-input">
+                  <input
+                    v-for="(_, index) in ipmDraftMatrix"
+                    :key="index"
+                    v-model.number="ipmDraftMatrix[index]"
+                    type="number"
+                    step="any"
+                    :aria-label="`IPM matrix row ${Math.floor(index / 3) + 1} column ${index % 3 + 1}`"
+                  />
+                </div>
+                <div class="ipm-options">
+                  <label><input v-model="ipmDraftEnabled" type="checkbox" /> Enable IPM</label>
+                  <label><input v-model="ipmDraftSmoothing" type="checkbox" /> Linear sampling</label>
+                  <label><input v-model="ipmDraftNearCorrection.enabled" type="checkbox" /> Near-field lateral correction</label>
+                  <small class="ipm-correction-summary">Rows {{ ipmDraftNearCorrection.sourceRowStartPx }}–{{ ipmDraftNearCorrection.sourceRowEndPx }} px · scale {{ ipmDraftNearCorrection.scaleStart }}→{{ ipmDraftNearCorrection.scaleEnd }}</small>
+                </div>
+                <div class="ipm-actions">
+                  <input ref="ipmImportInput" type="file" accept="application/json,.json" hidden @change="onIpmImport" />
+                  <button class="secondary-button" type="button" @click="openIpmImport">
+                    <Icon icon="lucide:upload" /> Import JSON
+                  </button>
+                  <button class="secondary-button" type="button" @click="exportIpmMcuJson">
+                    <Icon icon="lucide:download" /> Export MCU JSON
+                  </button>
+                  <button class="secondary-button" type="button" @click="resetIpmDefault">
+                    <Icon icon="lucide:rotate-ccw" /> Reset default
+                  </button>
+                  <button class="secondary-button" type="button" @click="saveIpmDefault">
+                    <Icon icon="lucide:bookmark" /> Set as default
+                  </button>
+                  <button class="primary-button" type="button" @click="applyIpmDraft">
+                    <Icon icon="lucide:check" /> Apply matrix
+                  </button>
+                </div>
+                <p v-if="ipmConfigError" class="config-error" role="alert">{{ ipmConfigError }}</p>
+              </div>
             </div>
             <div class="field">
               <label>Language</label>
@@ -306,6 +360,22 @@ import { Icon } from "@iconify/vue";
 import AppSelect from "../components/AppSelect.vue";
 import { resourceSlots, SLOT_BYTES, frameDataLength, reindexSlots, resetToDefault, type SlotType } from "../stores/resourceSlots";
 import { envVars } from "../stores/envVars";
+import type { HomographyMatrix, PerspectiveViewScale } from "../utils/inversePerspective";
+import {
+  applyIpmSettings,
+  canUseInfiniteIpmView,
+  getIpmView,
+  ipmEnabled,
+  ipmMatrix,
+  ipmNearLateralCorrection,
+  ipmSourceRegion,
+  ipmSmoothing,
+  ipmViewScale,
+  resetIpmToDefault,
+  setIpmAsDefault,
+  showCodec7Overlay,
+} from "../stores/vision";
+import { createIpmMcuConfiguration, parseIpmSourceRegion, parseNearLateralCorrection } from "../utils/ipmMcuProtocol";
 
 const sections = [
   { id: "resources", icon: "lucide:activity",  label: "Resources" },
@@ -551,10 +621,159 @@ const previewAreaPath = (id: number, chart: ChartModeId) => {
 
 const display = reactive({
   theme: "system",
-  fpsCap: 30,
-  canvasScale: 1,
   lang: "en",
 });
+
+const IPM_SOURCE_SIZE = { w: 188, h: 120 };
+const ipmImportInput = ref<HTMLInputElement>();
+const ipmExpanded = ref(false);
+const ipmDraftMatrix = ref<number[]>(ipmMatrix.value.flat());
+const ipmDraftEnabled = ref(ipmEnabled.value);
+const ipmDraftSmoothing = ref(ipmSmoothing.value);
+const ipmDraftNearCorrection = ref({ ...ipmNearLateralCorrection.value });
+const ipmViewScaleOptions = computed(() => {
+  const options: { value: string | number; label: string }[] = [
+    { value: 0, label: '0× · Original' },
+    ...[1, 2, 3, 4, 5].map(value => ({ value, label: `${value}×` })),
+  ];
+  if (canUseInfiniteIpmView(ipmMatrix.value, IPM_SOURCE_SIZE.w, IPM_SOURCE_SIZE.h)) {
+    options.push({ value: 'infinite', label: '∞ · Full footprint' });
+  }
+  return options;
+});
+const ipmConfigError = ref('');
+
+function syncIpmDraft() {
+  ipmDraftMatrix.value = ipmMatrix.value.flat();
+  ipmDraftEnabled.value = ipmEnabled.value;
+  ipmDraftSmoothing.value = ipmSmoothing.value;
+  ipmDraftNearCorrection.value = { ...ipmNearLateralCorrection.value };
+}
+
+function matrixFromUnknown(value: unknown): HomographyMatrix | null {
+  if (!Array.isArray(value)) return null;
+  const rows = value.length === 9
+    ? [value.slice(0, 3), value.slice(3, 6), value.slice(6, 9)]
+    : value;
+  if (rows.length !== 3 || !rows.every(row => Array.isArray(row) && row.length === 3)) return null;
+  const matrix = rows.map(row => row.map(entry => typeof entry === 'number' ? entry : Number(entry)));
+  if (!matrix.every(row => row.every(entry => Number.isFinite(entry)))) return null;
+  return matrix as HomographyMatrix;
+}
+
+function matrixFromCalibration(value: unknown): HomographyMatrix | null {
+  const direct = matrixFromUnknown(value);
+  if (direct) return direct;
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  for (const key of ['homography_image_to_output_px', 'matrix', 'homography', 'imageToOutput']) {
+    const matrix = matrixFromUnknown(record[key]);
+    if (matrix) return matrix;
+  }
+  return null;
+}
+
+function booleanFromCalibration(value: unknown, keys: string[]): boolean | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  for (const key of keys) {
+    if (typeof record[key] === 'boolean') return record[key] as boolean;
+  }
+  return undefined;
+}
+
+function setIpmViewScale(value: string | number) {
+  if (value === 'infinite' || (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 5)) {
+    ipmViewScale.value = value as PerspectiveViewScale;
+  }
+}
+
+function getDraftIpmSettings(sourceRegion = ipmSourceRegion.value) {
+  const matrix = matrixFromUnknown(ipmDraftMatrix.value);
+  if (!matrix) {
+    ipmConfigError.value = 'Enter nine finite matrix values.';
+    return null;
+  }
+  if (!getIpmView(matrix, IPM_SOURCE_SIZE.w, IPM_SOURCE_SIZE.h, ipmViewScale.value)) {
+    ipmConfigError.value = 'Matrix must be invertible with a finite image footprint up to 4096 × 4096.';
+    return null;
+  }
+  return {
+    matrix,
+    enabled: ipmDraftEnabled.value,
+    smoothing: ipmDraftSmoothing.value,
+    viewScale: ipmViewScale.value,
+    nearLateralCorrection: { ...ipmDraftNearCorrection.value },
+    sourceRegion: {
+      ...sourceRegion,
+      validRectPxXyxy: [...sourceRegion.validRectPxXyxy] as [number, number, number, number],
+      excludedRectPxXyxy: sourceRegion.excludedRectPxXyxy
+        ? [...sourceRegion.excludedRectPxXyxy] as [number, number, number, number]
+        : undefined,
+    },
+  };
+}
+
+function applyIpmDraft(sourceRegion = ipmSourceRegion.value) {
+  const settings = getDraftIpmSettings(sourceRegion);
+  if (!settings) return;
+  applyIpmSettings(settings);
+  ipmConfigError.value = '';
+}
+
+function saveIpmDefault() {
+  const settings = getDraftIpmSettings();
+  if (!settings) return;
+  setIpmAsDefault(settings);
+  ipmConfigError.value = '';
+}
+
+function resetIpmDefault() {
+  resetIpmToDefault();
+  syncIpmDraft();
+  ipmConfigError.value = '';
+}
+
+function exportIpmMcuJson() {
+  const settings = getDraftIpmSettings();
+  if (!settings) return;
+  const configuration = createIpmMcuConfiguration(settings, settings.nearLateralCorrection);
+  const blob = new Blob([JSON.stringify(configuration, null, 2) + '\n'], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'ipm-mcu-v1.json';
+  link.click();
+  URL.revokeObjectURL(url);
+  ipmConfigError.value = '';
+}
+function openIpmImport() {
+  ipmImportInput.value?.click();
+}
+
+async function onIpmImport(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const payload: unknown = JSON.parse(await file.text());
+    const matrix = matrixFromCalibration(payload);
+    if (!matrix) throw new Error('No 3 × 3 homography matrix found in this JSON file.');
+    ipmDraftMatrix.value = matrix.flat();
+    const enabled = booleanFromCalibration(payload, ['enabled', 'ipmEnabled']);
+    const smoothing = booleanFromCalibration(payload, ['smoothing', 'linear_sampling', 'linearSampling']);
+    const nearCorrection = parseNearLateralCorrection(payload);
+    const sourceRegion = parseIpmSourceRegion(payload);
+    if (enabled !== undefined) ipmDraftEnabled.value = enabled;
+    if (smoothing !== undefined) ipmDraftSmoothing.value = smoothing;
+    if (nearCorrection) ipmDraftNearCorrection.value = nearCorrection;
+    applyIpmDraft(sourceRegion ?? ipmSourceRegion.value);
+  } catch (error) {
+    ipmConfigError.value = error instanceof Error ? error.message : 'Could not import IPM JSON.';
+  } finally {
+    input.value = '';
+  }
+}
 
 let systemMq: MediaQueryList | null = null;
 
@@ -607,7 +826,7 @@ const onLangChange = (v: string | number) => {
 
 <style scoped>
 .settings {
-  padding: 0 28px 72px;
+  padding: 0 28px var(--page-bottom-space, 36px);
   min-height: calc(100vh - 58px);
   font-family: Inter, "Segoe UI", sans-serif;
 }
@@ -1236,6 +1455,10 @@ h1 {
   margin-top: 12px;
 }
 .rf-footer-info {
+  display: inline-block;
+  min-width: 11ch;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 900;
   font-family: "JetBrains Mono", Consolas, monospace;
@@ -1350,6 +1573,129 @@ h1 {
 .field input[type="range"] {
   accent-color: #20b8a6;
   height: 4px;
+}
+
+.ipm-settings {
+  display: grid;
+}
+.ipm-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.ipm-settings-head:hover { color: #20b8a6; }
+.ipm-settings-head > span:first-child {
+  display: grid;
+  gap: 4px;
+}
+.ipm-settings-head strong {
+  font-size: 16px;
+  font-weight: 900;
+}
+.ipm-settings-head small {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.ipm-settings-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.ipm-chevron {
+  color: var(--text-muted);
+  transition: transform 180ms ease;
+}
+.ipm-chevron.expanded { transform: rotate(180deg); }
+.ipm-settings-body {
+  display: grid;
+  gap: 14px;
+  padding-top: 14px;
+}
+.ipm-state {
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(32, 184, 166, 0.12);
+  color: #20b8a6;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+.matrix-input {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.matrix-input input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 8px;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: 11px "JetBrains Mono", Consolas, monospace;
+}
+.matrix-input input:focus {
+  outline: none;
+  border-color: #20b8a6;
+}
+.ipm-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ipm-options label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.ipm-options input { accent-color: #20b8a6; }
+.ipm-correction-summary { flex-basis: 100%; margin-left: 22px; color: var(--text-muted); font: 11px 'JetBrains Mono', monospace; }
+.ipm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.secondary-button,
+.primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 8px 11px;
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font: 700 11px Inter, "Segoe UI", sans-serif;
+}
+.secondary-button:hover { border-color: #20b8a6; }
+.primary-button {
+  background: #20b8a6;
+  border-color: #20b8a6;
+  color: white;
+}
+.config-error {
+  margin: 0;
+  color: #d65a66;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 /* Channel tabs */
@@ -1475,9 +1821,11 @@ h1 {
   justify-content: space-between;
   padding: 14px 16px;
   border-radius: 16px;
-  background: var(--surface);
+  background: transparent;
   cursor: pointer;
+  transition: background 150ms;
 }
+.channel-item:hover { background: rgba(127, 139, 164, 0.08); }
 
 .channel-info {
   display: flex;
@@ -1497,6 +1845,7 @@ h1 {
 
 /* Toggle */
 .toggle {
+  display: inline-block;
   width: 44px;
   height: 24px;
   border-radius: 999px;
@@ -1504,6 +1853,12 @@ h1 {
   position: relative;
   transition: background 200ms;
   flex-shrink: 0;
+}
+.toggle input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
 }
 .toggle.on {
   background: #20b8a6;
@@ -1521,6 +1876,30 @@ h1 {
 }
 .toggle.on .thumb {
   transform: translateX(20px);
+}
+
+.display-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 150ms;
+}
+.display-toggle:hover { background: rgba(127, 139, 164, 0.08); }
+.display-toggle b,
+.display-toggle small {
+  display: block;
+}
+.display-toggle b { font-size: 13px; }
+.display-toggle small {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 /* About */
@@ -1667,7 +2046,7 @@ h1 {
     grid-template-columns: 1fr;
   }
   .settings {
-    padding: 0 14px 32px;
+    padding: 0 14px var(--page-bottom-space, 12px);
   }
   .section-card {
     padding: 18px;
@@ -1702,7 +2081,7 @@ h1 {
 
 @media (max-width: 600px) {
   .settings {
-    padding: 0 14px 32px;
+    padding: 0 14px var(--page-bottom-space, 12px);
   }
   .section-card {
     padding: 18px;
