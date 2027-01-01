@@ -13,6 +13,12 @@ function isZebraBox(line: CoordinateBoundary): boolean {
     c.y === d.y && d.x === a.x && close.x === a.x && close.y === a.y;
 }
 
+function isCrossCornerMarker(line: CoordinateBoundary): boolean {
+  return line.space === 'image' &&
+    ((line.color === 0xf81f && line.points.length === 9) ||
+      (line.color === 0x07ff && line.points.length === 4));
+}
+
 function drawSegment(pixels: Uint8ClampedArray, width: number, color: number[],
   x: number, y: number, endX: number, endY: number): void {
   const dx = Math.abs(endX - x), dy = -Math.abs(endY - y);
@@ -46,7 +52,7 @@ export function renderVisionFrame(frame: ProcessedImageData, matrix: HomographyM
 
   for (const line of frame.boundaries ?? []) {
     const color = [((line.color >> 11) & 31) << 3, ((line.color >> 5) & 63) << 2, (line.color & 31) << 3, 255];
-    const connect = isZebraBox(line);
+    const connect = isZebraBox(line) || isCrossCornerMarker(line);
     let lastX = -1, lastY = 0;
     for (const point of line.points) {
       let projected = point;
